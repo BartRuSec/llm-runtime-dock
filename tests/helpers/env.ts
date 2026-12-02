@@ -18,6 +18,7 @@ export const fixtureCli = (script: string): { binary: string; binaryArgs: string
 };
 export const FAKE_MTPLX = join(FIXTURES, 'fake-mtplx.mjs');
 export const FAKE_OMLX = join(FIXTURES, 'fake-omlx.mjs');
+export const FAKE_MLX_SERVE = join(FIXTURES, 'fake-mlx-serve.mjs');
 export const FAKE_LMS = join(FIXTURES, 'fake-lms.mjs');
 export const FAKE_OLLAMA = join(FIXTURES, 'fake-ollama.mjs');
 export const FAKE_RUNTIME = join(FIXTURES, 'fake-runtime.mjs');

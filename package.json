@@ -40,6 +40,7 @@
     "mlx",
     "mtplx",
     "omlx",
+    "mlx-serve",
     "lm-studio",
     "ollama",
     "coding-agents"
@@ -67,6 +68,7 @@
     "@eslint/js": "^10.0.1",
     "@llm-runtime-dock/adapter-custom": "workspace:*",
     "@llm-runtime-dock/adapter-lm-studio": "workspace:*",
+    "@llm-runtime-dock/adapter-mlx-serve": "workspace:*",
     "@llm-runtime-dock/adapter-mtplx": "workspace:*",
     "@llm-runtime-dock/adapter-omlx": "workspace:*",
     "@llm-runtime-dock/adapter-ollama": "workspace:*",

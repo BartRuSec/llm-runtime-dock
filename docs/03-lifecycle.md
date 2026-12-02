@@ -112,6 +112,7 @@ How the slot is freed depends on the runtime, so each adapter declares `modelRel
 | adapter   | `modelRelease` | freeing the slot                                                 |
 | --------- | -------------- | ---------------------------------------------------------------- |
 | omlx      | `unload_model` | `POST /v1/models/{id}/unload` — server keeps running             |
+| mlx-serve | `unload_model` | `POST /v1/unload-model {model}` — server keeps running           |
 | ollama    | `unload_model` | `POST /api/generate {keep_alive: 0}` — server keeps running      |
 | lm-studio | `unload_model` | `lms unload <identifier>` — server keeps running                 |
 | mtplx     | `stop_server`  | `mtplx stop --port <port>` — single-model server, no other lever |
@@ -297,6 +298,7 @@ Where the identity comes from:
 | mtplx     | `/v1/models`; the served id defaults to the loaded artifact identity, and `--model-id` is reserved so it cannot drift |
 | lm-studio | `lms ps --json`, matched against the gateway-assigned `--identifier`                                                  |
 | omlx      | `/v1/models` for discovery, `/v1/models/status` for residency (`loaded`, `loaded_count`)                              |
+| mlx-serve | `/v1/models` for discovery and residency (`state: ready` per model; `/health` carries no identity)                    |
 | ollama    | `/api/tags` for discovery, `/api/ps` for residency                                                                    |
 | custom    | the configured `model_discovery.url` endpoint                                                                         |
 

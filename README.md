@@ -38,7 +38,7 @@ OpenCode · Claude Code · Codex
    llm-runtime-dock  ·  http://127.0.0.1:8787
         │  CLI / process control, plus documented HTTP lifecycle
         ▼
-   MTPLX · LM Studio · oMLX · Ollama · your own runtime
+   MTPLX · LM Studio · oMLX · mlx-serve · Ollama · your own runtime
 ```
 
 Three commands, and none of them asks you to learn a new model format:
@@ -69,13 +69,14 @@ about your machine comes from one YAML file you can read.
 
 ## What it works with
 
-| runtime                          | `adapter`   | to free memory, `lrd` has to                            |
-| -------------------------------- | ----------- | ------------------------------------------------------- |
-| [MTPLX](https://mtplx.com)       | `mtplx`     | stop the server, then restart it                        |
-| [LM Studio](https://lmstudio.ai) | `lm-studio` | run `lms unload`; the server stays up                   |
-| [oMLX](https://omlx.ai)          | `omlx`      | POST an unload; the server stays up                     |
-| [Ollama](https://ollama.com)     | `ollama`    | POST `keep_alive: 0`; the server stays up (OpenAI only) |
-| your own                         | `custom`    | run the stop command you declare in YAML                |
+| runtime                                          | `adapter`   | to free memory, `lrd` has to                            |
+| ------------------------------------------------ | ----------- | ------------------------------------------------------- |
+| [MTPLX](https://mtplx.com)                       | `mtplx`     | stop the server, then restart it                        |
+| [LM Studio](https://lmstudio.ai)                 | `lm-studio` | run `lms unload`; the server stays up                   |
+| [oMLX](https://omlx.ai)                          | `omlx`      | POST an unload; the server stays up                     |
+| [mlx-serve](https://github.com/ddalcu/mlx-serve) | `mlx-serve` | POST an unload; the server stays up                     |
+| [Ollama](https://ollama.com)                     | `ollama`    | POST `keep_alive: 0`; the server stays up (OpenAI only) |
+| your own                                         | `custom`    | run the stop command you declare in YAML                |
 
 Coding agents: **[OpenCode](https://opencode.ai)**,
 **[Claude Code](https://code.claude.com/docs/en/overview)** and
@@ -302,13 +303,13 @@ On the gateway itself:
 
 On a runtime:
 
-| field                        | meaning                                                                      |
-| ---------------------------- | ---------------------------------------------------------------------------- |
-| the key                      | the runtime's name; what a model's `runtime:` points at                      |
-| `adapter`                    | `mtplx`, `lm-studio`, `omlx`, `ollama` or `custom`                           |
-| `port` (and optional `host`) | where it serves. Omit it to take the adapter's own default                   |
-| `options`                    | server-scoped options only — oMLX flags or Ollama environment-backed options |
-| `auth`                       | optional upstream credential, as `api_key_env` or `api_key_file`             |
+| field                        | meaning                                                                                    |
+| ---------------------------- | ------------------------------------------------------------------------------------------ |
+| the key                      | the runtime's name; what a model's `runtime:` points at                                    |
+| `adapter`                    | `mtplx`, `lm-studio`, `omlx`, `mlx-serve`, `ollama` or `custom`                            |
+| `port` (and optional `host`) | where it serves. Omit it to take the adapter's own default                                 |
+| `options`                    | server-scoped options only — oMLX or mlx-serve flags, or Ollama environment-backed options |
+| `auth`                       | optional upstream credential, as `api_key_env` or `api_key_file`                           |
 
 On a model:
 
@@ -400,7 +401,7 @@ Two things it will not do:
 - **it will not stop a server it did not start.** If `lrd` attached to an MTPLX
   or custom server you launched yourself, stopping it is the only way to free
   that memory — and doing that because `lrd` went quiet is not its call. It says
-  so in the log and leaves it alone. On LM Studio, oMLX and Ollama the question
+  so in the log and leaves it alone. On LM Studio, oMLX, mlx-serve and Ollama the question
   never arises: unloading one model leaves the server, and everyone else on it,
   untouched.
 
@@ -446,7 +447,7 @@ Note the second runtime, on its own port. MTPLX serves one model per server, so
 freeing its memory means stopping the server — which would take the kept model
 with it. A kept model on MTPLX or a custom runtime therefore needs a runtime of
 its own; put another entry on `mtplx-resident` and validation refuses the config
-and tells you why. LM Studio, oMLX and Ollama hold several models on one server,
+and tells you why. LM Studio, oMLX, mlx-serve and Ollama hold several models on one server,
 so there a kept entry can share the runtime with anything. Ollama requires
 `max_loaded_models: 2` or greater when a runtime uses `keep_resident: true`.
 
@@ -608,7 +609,7 @@ POST /switch                  loopback only
 ```
 
 Both supported surfaces are **proxied, never translated** — compatible backends
-serve them themselves. MTPLX, LM Studio and oMLX expose both OpenAI and Anthropic;
+serve them themselves. MTPLX, LM Studio, oMLX and mlx-serve expose both OpenAI and Anthropic;
 Ollama exposes OpenAI only. SSE streaming passes through unaltered, and tool calls
 work because nothing rewrites them.
 

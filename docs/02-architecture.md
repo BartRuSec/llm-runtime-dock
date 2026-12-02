@@ -25,6 +25,7 @@ llm-runtime-dock/
 │   ├── adapter-mtplx/
 │   ├── adapter-lm-studio/
 │   ├── adapter-omlx/
+│   ├── adapter-mlx-serve/
 │   ├── adapter-ollama/
 │   ├── adapter-custom/
 │   ├── agent-opencode/
@@ -60,6 +61,7 @@ Target package names:
 @llm-runtime-dock/adapter-mtplx
 @llm-runtime-dock/adapter-lm-studio
 @llm-runtime-dock/adapter-omlx
+@llm-runtime-dock/adapter-mlx-serve
 @llm-runtime-dock/adapter-ollama
 @llm-runtime-dock/adapter-custom
 @llm-runtime-dock/agent-opencode
@@ -171,6 +173,7 @@ Core must NOT contain:
 - MTPLX-specific logic
 - LM Studio-specific logic
 - oMLX-specific logic
+- mlx-serve-specific logic
 - Ollama-specific logic
 - coding-agent configuration formats
 - mapping of configuration options onto a specific runtime's CLI flags

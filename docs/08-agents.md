@@ -111,7 +111,7 @@ Claude Code appends `/v1/messages` itself. Do not normalize these into one form 
 
 An entry can only fill an Anthropic role if its adapter serves the Anthropic surface. Adapters declare this through `capabilities()` ([§7](04-adapters.md#runtime-adapter-interface)).
 
-MTPLX, LM Studio and oMLX all serve both surfaces. Ollama, like `custom`, is OpenAI-only because it does not provide an Anthropic surface.
+MTPLX, LM Studio, oMLX and mlx-serve all serve both surfaces. Ollama, like `custom`, is OpenAI-only because it does not provide an Anthropic surface.
 
 The check happens at `lrd apply` and at `lrd doctor`, never at first request. Discovering the mismatch when Claude Code is already pointed at a dead configuration is the outcome worth designing away.
 

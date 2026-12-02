@@ -15,7 +15,7 @@ the decisions that are easy to get wrong.
 | 1   | [Overview](01-overview.md)                  | purpose, design principles, terminology, the security model, and what is deliberately out of scope         |
 | 2   | [Architecture](02-architecture.md)          | workspace layout, dependency direction, plugin registration, developer workflow                            |
 | 3   | [Lifecycle and scheduling](03-lifecycle.md) | the resident slot, the state machine, switching, draining, readiness, identity verification, observability |
-| 4   | [Runtime adapters](04-adapters.md)          | the adapter contract, then MTPLX, LM Studio, oMLX, Ollama and the declarative custom adapter               |
+| 4   | [Runtime adapters](04-adapters.md)          | the adapter contract, then MTPLX, LM Studio, oMLX, mlx-serve, Ollama and the declarative custom adapter    |
 | 5   | [Configuration](05-configuration.md)        | file resolution, entry shape, reserved arguments, upstream auth, model resolution                          |
 | 6   | [Gateway API](06-gateway-api.md)            | the HTTP surface, both protocols, `/status` and `/switch`                                                  |
 | 7   | [Runtime discovery](07-discovery.md)        | `lrd probe`, and writing configuration from what backends report                                           |

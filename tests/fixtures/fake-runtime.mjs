@@ -10,6 +10,8 @@
 //   FAKE_MODEL                   single-model mode: the model served
 //   FAKE_SERVE_MODEL             what /v1/models reports instead (mismatch tests)
 //   FAKE_HEALTH_FLAVOR           answer /health the way a named runtime does (mtplx)
+//   FAKE_API_FLAVOR=mlx-serve    multi mode, answered the way mlx-serve does: /v1/models
+//                                rows carry state, /v1/load-model and /v1/unload-model
 //   FAKE_MULTI=1                 multi-model mode: load/unload + residency
 //   FAKE_MODELS=a,b,c            models discoverable in multi mode
 //   FAKE_LOADED=a,b              models already resident at startup
@@ -296,6 +298,48 @@ const server = createServer((req, res) => {
   if (!authorized(req)) {
     send(res, 401, { error: { message: 'api key required', type: 'authentication_error' } });
     return;
+  }
+
+  if (env.FAKE_API_FLAVOR === 'mlx-serve') {
+    // mlx-serve's `/health` says only `ok`; ownership and residency live in the
+    // rows of `/v1/models` (`owned_by`, `state`) and the top-level `machine`.
+    if (path === '/v1/models' && req.method === 'GET') {
+      send(res, 200, {
+        object: 'list',
+        data: AVAILABLE.map((id) => ({
+          id,
+          object: 'model',
+          owned_by: 'mlx-serve',
+          loaded: loaded.has(id),
+          state: loaded.has(id) ? 'ready' : 'unloaded',
+          capabilities: ['chat'],
+          context_length: 131072,
+        })),
+        machine: { os: 'macos', free_mib: 1, total_mib: 2 },
+      });
+      return;
+    }
+    if ((path === '/v1/load-model' || path === '/v1/unload-model') && req.method === 'POST') {
+      void readBody(req).then((raw) => {
+        const id = JSON.parse(raw || '{}').model;
+        if (!AVAILABLE.includes(id)) {
+          send(res, 404, { error: { message: 'Unknown model id', type: 'model_not_found' } });
+          return;
+        }
+        if (path === '/v1/unload-model') {
+          loaded.delete(id);
+          note('unload', id);
+          send(res, 200, { model: { id, object: 'model', loaded: false, state: 'unloaded' } });
+          return;
+        }
+        setTimeout(() => {
+          loaded.add(id);
+          note('load', id);
+          send(res, 200, { model: { id, object: 'model', loaded: true, state: 'ready' } });
+        }, LOAD_DELAY_MS);
+      });
+      return;
+    }
   }
 
   if (path === '/v1/models' && req.method === 'GET') {

@@ -359,6 +359,107 @@ It also serves `/v1/embeddings`, `/v1/rerank`, `/v1/audio/*`, `/v1/responses` an
 
 ---
 
+## mlx-serve Adapter
+
+Official adapter: `@llm-runtime-dock/adapter-mlx-serve`.
+
+Upstream: [mlx-serve](https://mlxserve.com) · [source](https://github.com/ddalcu/mlx-serve).
+
+Model release: `unload_model` ([§8](03-lifecycle.md#lifecycle)).
+
+mlx-serve is a native inference server for Apple Silicon that speaks the OpenAI, Anthropic and Ollama wire protocols on one port (`11234` by default). One server process discovers every model under its model directory and loads them on demand by name, evicting the least recently used past `--max-resident-models` (three by default).
+
+Two consequences shape this adapter:
+
+1. Its CLI has no `stop` and no daemon-style `start`: the flags alone run the server in the foreground. Residency is exposed through `POST /v1/load-model` and `POST /v1/unload-model`, so HTTP is the lifecycle mechanism ([§10](03-lifecycle.md#process--cli-lifecycle)).
+2. It loads models **by itself** when a request names one that is not resident. The gateway must therefore drive residency explicitly rather than let a proxied request decide it.
+
+#### Lifecycle
+
+```text
+probe:     GET  /health                       (no auth required, says only "ok")
+spawn:     mlx-serve --serve --host <host> --port <port> [server options]
+acquire:   POST /v1/load-model    {"model": "<backend_model>"}
+release:   POST /v1/unload-model  {"model": "<backend_model>"}
+residency: GET  /v1/models        (data[].state: ready | unloaded | remote)
+```
+
+If a healthy server already answers on the configured endpoint, attach to it and never spawn a second one.
+
+`POST /v1/load-model` blocks until loading completes, so it is the readiness primitive. The gateway never sends `"default": true`: that would re-point requests that omit `model` at this entry. It answers `404` for an unknown model, which is a discovery error rather than a load failure; `unload-model` is idempotent, and its `404` is a benign no-op during release.
+
+The gateway never stops an mlx-serve server as part of a switch. Unloading is enough, and the server is normally the user's. A server the gateway spawned is stopped on shutdown.
+
+#### Identity
+
+`/health` answers `{"status":"ok"}` whoever is listening, so it cannot say whose server it is. Ownership comes from `GET /v1/models`: a row with `owned_by: "mlx-serve"`, or the top-level `machine` object. A server that answers `/health` but fails that check is reported as `foreign_server`.
+
+The same endpoint is the residency check. A row is resident when its `state` is `ready`; `unloaded` rows are on disk and loadable, and `remote` rows belong to a LAN peer and hold no memory here. mlx-serve also lists image, audio, video and 3D models; discovery reports those as unusable because they have no `chat` capability.
+
+#### Enforcing one resident model
+
+Because mlx-serve loads on request and keeps up to three models, it can hold several. Before marking ready the adapter must:
+
+1. load the target explicitly;
+2. read `GET /v1/models`;
+3. confirm the target is `ready`;
+4. confirm nothing else is resident beyond `keepLoaded`, unloading any stray;
+5. only then report `ready`.
+
+The same comparison is made twice on purpose — once in `acquire`, once in `verifyIdentity` — because mlx-serve can load a model on its own between the two.
+
+#### Options
+
+`backend_model` is the id `GET /v1/models` reports, `org/name` for a downloaded model. Everything else about how a model runs lives in mlx-serve's own configuration.
+
+Spawn-mode options are server-scoped, not per-model ([§12](05-configuration.md#configuration)):
+
+| option                | flag                                |
+| --------------------- | ----------------------------------- |
+| `model_dir`           | `--model-dir`                       |
+| `ctx_size`            | `--ctx-size`                        |
+| `kv_quant`            | `--kv-quant {off,4,8}`              |
+| `max_concurrent`      | `--max-concurrent`                  |
+| `max_resident_models` | `--max-resident-models`             |
+| `max_resident_mem`    | `--max-resident-mem` (`48GB`, `MB`) |
+
+Entries sharing an endpoint must agree on them, and they are ignored when attaching.
+
+#### Context window and output limit
+
+Two per-entry options are **declared only**. `context_window` and `max_tokens` are what `lrd apply` writes into a coding agent's configuration as the model's limits, and neither reaches the server's command line, because mlx-serve has no per-model flag for either:
+
+```yaml
+runtimes:
+  mlx-serve:
+    adapter: mlx-serve
+    options:
+      ctx_size: 147456 # the server's real cap, for every model on it
+models:
+  coder:
+    runtime: mlx-serve
+    backend_model: org/coder
+    options:
+      context_window: 147456 # announced to agents; keep it at or below ctx_size
+      max_tokens: 32768 # announced to agents; mlx-serve applies the request's own max_tokens
+```
+
+Without `ctx_size` the server sizes the context itself, from GPU memory and the model's maximum. `max_tokens` has no server-side cap at all: the request decides.
+
+Reserved ([§12](05-configuration.md#configuration)): `--host`, `--port`, `--api-key`, `--model`, `--serve`, `--prompt`, `--dist*`, `--lan-*`. `--model` would pin one model at startup, and the distributed and LAN flags add models the gateway cannot account for.
+
+#### Auth
+
+`--api-key` gates only requests that do not come from loopback, and `/health` never requires one. Supply a credential, when the server has one, through the declared runtime's `auth` block ([§12](05-configuration.md#configuration)); the adapter sends it as a Bearer token.
+
+#### Out of scope
+
+Surfaces: OpenAI and Anthropic. mlx-serve serves `/v1/messages`, which the gateway proxies ([§14](06-gateway-api.md#gateway-api)).
+
+The Ollama API, `/v1/responses`, embeddings, and the image, audio, video and 3D endpoints stay out of scope ([§30](01-overview.md#non-goals)). `probe --start` is not offered, since there is no daemon-style start command.
+
+---
+
 ## Ollama Adapter
 
 Official adapter: `@llm-runtime-dock/adapter-ollama`.

@@ -45,7 +45,7 @@ Support:
 
 #### Two protocols, one gateway
 
-The Anthropic surface is **routing, not translation**. MTPLX, LM Studio and oMLX each serve `/v1/messages` themselves, so the gateway resolves the model, ensures the runtime is resident, and proxies — exactly as it does for chat completions. Ollama is OpenAI-only.
+The Anthropic surface is **routing, not translation**. MTPLX, LM Studio, oMLX and mlx-serve each serve `/v1/messages` themselves, so the gateway resolves the model, ensures the runtime is resident, and proxies — exactly as it does for chat completions. Ollama is OpenAI-only.
 
 Both surfaces share everything that matters: model resolution ([§13](05-configuration.md#model-resolution)), the resident slot ([§8](03-lifecycle.md#lifecycle)), the scheduler, draining, cancellation and identity verification. An Anthropic request names its model in the same `model` field, so nothing about resolution changes.
 

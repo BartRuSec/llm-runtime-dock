@@ -83,6 +83,17 @@ runtimes:
       # A variable name, never a value. Set OMLX_API_KEY in your shell.
       api_key_env: OMLX_API_KEY
 
+  # ------------------------------------------------------------ mlx-serve ---
+  # One native Apple Silicon server for many models, loaded and unloaded over
+  # HTTP (`/v1/load-model`, `/v1/unload-model`); the CLI has no stop command.
+  # Its own default port is 11234, which nothing else here uses.
+  mlx-serve:
+    adapter: mlx-serve
+    port: 11234
+    options:
+      # Server-scoped, and only when the gateway spawns the server.
+      kv_quant: '8'
+
   # --------------------------------------------------------------- Ollama ---
   # Ollama serves the OpenAI surface and configures `serve` through environment
   # variables. The gateway owns OLLAMA_HOST and keep_alive for residency.
@@ -221,6 +232,11 @@ models:
   omlx-small:
     runtime: omlx
     backend_model: llama-3b
+
+  # Ids are what `GET /v1/models` reports: `org/name` for a downloaded model.
+  mlx-coder:
+    runtime: mlx-serve
+    backend_model: mlx-community/Qwen3-Coder-30B-A3B-Instruct-4bit
 
   # Ollama model ids may include their tag; discovery and YAML preserve it.
   ollama-coder:
