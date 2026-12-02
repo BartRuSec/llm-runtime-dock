@@ -1,6 +1,7 @@
 import { runCli } from '@llm-runtime-dock/cli';
 import { createCustomAdapter } from '@llm-runtime-dock/adapter-custom';
 import { createLmStudioAdapter } from '@llm-runtime-dock/adapter-lm-studio';
+import { createMlxServeAdapter } from '@llm-runtime-dock/adapter-mlx-serve';
 import { createMtplxAdapter } from '@llm-runtime-dock/adapter-mtplx';
 import { createOmlxAdapter } from '@llm-runtime-dock/adapter-omlx';
 import { createOllamaAdapter } from '@llm-runtime-dock/adapter-ollama';
@@ -21,6 +22,7 @@ export const defaultAdapters = (logger?: Logger): RuntimeAdapter[] => {
     createMtplxAdapter(logger ? { logger } : {}),
     createLmStudioAdapter(logger ? { logger } : {}),
     createOmlxAdapter(logger ? { logger } : {}),
+    createMlxServeAdapter(logger ? { logger } : {}),
     createOllamaAdapter(logger ? { logger } : {}),
     createCustomAdapter(logger ? { logger } : {}),
   ];

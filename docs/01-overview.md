@@ -37,7 +37,7 @@ OpenCode · Claude Code · Codex
              │
    ┌─────────┼─────────┐
    ▼         ▼         ▼
- MTPLX   LM Studio   oMLX   Ollama
+ MTPLX   LM Studio   oMLX   mlx-serve   Ollama
    │         │         │
    └─────── HTTP ──────┘
     health/models/inference
@@ -87,6 +87,7 @@ A serving implementation/backend, e.g.
 mtplx
 lm-studio
 omlx
+mlx-serve
 ollama
 custom
 ```
@@ -124,7 +125,7 @@ A runtime instance is what a client selects. Its id is the logical model name ex
 
 There is no separate profile entity. Two entries may serve the same backend model with different launch options; because those options are start-time CLI flags, each variant is its own runtime instance, and switching between them restarts the process.
 
-Several models may name one declared runtime when the server serves many (oMLX, LM Studio, Ollama). The server is shared; residency is not. Only one of them holds the resident slot at a time ([§8](03-lifecycle.md#lifecycle)).
+Several models may name one declared runtime when the server serves many (oMLX, mlx-serve, LM Studio, Ollama). The server is shared; residency is not. Only one of them holds the resident slot at a time ([§8](03-lifecycle.md#lifecycle)).
 
 ---
 

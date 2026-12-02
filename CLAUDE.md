@@ -185,7 +185,7 @@ src/index.ts             composition root — the repository root is the
 bin/lrd.mjs              the `lrd` binary's ESM shim
 packages/core            domain, scheduler, resident slot, config, proxy
 packages/cli             lrd commands
-packages/runtimes/*      mtplx, lm-studio, omlx, ollama, custom
+packages/runtimes/*      mtplx, lm-studio, omlx, mlx-serve, ollama, custom
 packages/agents/*        opencode, claude, codex
 apps/gateway             HTTP surface
 ```
@@ -269,7 +269,7 @@ Core's logger takes an optional `LogPalette` of plain functions rather than a
 colour dependency, so `packages/core` stays free of terminal concerns.
 
 An adapter with public members beyond `RuntimeAdapter` exports a widened
-interface for them (`MtplxAdapter`/`OmlxAdapter` add `serveArgs`, `LmStudioAdapter`
+interface for them (`MtplxAdapter`/`OmlxAdapter`/`MlxServeAdapter` add `serveArgs`, `LmStudioAdapter`
 adds `loadArgs`), so tests keep compiling against the concrete adapter.
 
 ## Invariants that are easy to break
@@ -362,8 +362,8 @@ adds `loadArgs`), so tests keep compiling against the concrete adapter.
   `foreign_server` when it is not.
 - **`probe --start` is per adapter, and MTPLX opts out on purpose.** LM Studio
   and oMLX report nothing when their server is down, so starting it is what makes
-  the probe useful; Ollama also requires a running server but has no daemon-style
-  start command for probe; MTPLX reports its whole installed catalogue either way, so
+  the probe useful; Ollama and mlx-serve also require a running server but have no
+  daemon-style start command for probe; MTPLX reports its whole installed catalogue either way, so
   starting it would load one model and then "discover" that model. `lms server
 start` reads its port back, `omlx start` cannot — it takes none — so oMLX
   checks the endpoint it was given instead of trusting it.

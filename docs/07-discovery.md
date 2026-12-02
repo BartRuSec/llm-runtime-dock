@@ -22,6 +22,7 @@ Each plugin therefore declares a **default probe target**: where this runtime li
 | mtplx     | `http://127.0.0.1:8000`  |
 | lm-studio | `http://127.0.0.1:1234`  |
 | omlx      | `http://127.0.0.1:8000`  |
+| mlx-serve | `http://127.0.0.1:11234` |
 | ollama    | `http://127.0.0.1:11434` |
 
 Each is one constant per adapter package, read both by `defaultProbeTarget` and
@@ -88,6 +89,7 @@ A probe reports one of these per runtime, and each is useful:
 mtplx      http://127.0.0.1:8000   1 model
 lm-studio  http://127.0.0.1:1234   not running
 omlx       http://127.0.0.1:8000   not this runtime
+mlx-serve  http://127.0.0.1:11234  running, serving 2 models
 ollama     http://127.0.0.1:11434  running, serving 0 models, 2 installed
 custom     http://127.0.0.1:9100   not installed
 ```
@@ -119,7 +121,7 @@ earlier and made harder to see.
 So the identity check lives in the adapter, next to `probe()`, because the signal
 is runtime-specific: MTPLX answers `/health` with its launch descriptor (the
 model it loaded, the backend serving it, the profile it runs under), while oMLX
-serves `/v1/models/status`, the residency endpoint nothing else here has.
+serves `/v1/models/status`, the residency endpoint nothing else here has, and mlx-serve, whose `/health` says only `ok`, is recognised by `/v1/models` (`owned_by: "mlx-serve"`, a top-level `machine`).
 
 Two rules keep it honest. It runs only on a **ready** health — a server still
 loading answers 503 with a short status body, and that server is ours. And a
@@ -145,7 +147,7 @@ running" about a server that had just started.
 
 Only an adapter with a **daemon-style** CLI command implements it — one that
 returns while the server keeps running. `lms server start` and `omlx start` are
-two; `mtplx serve` and `ollama serve` are not. A foreground `serve` is spawned without `detached`, so
+two; `mtplx serve`, `mlx-serve --serve` and `ollama serve` are not. A foreground `serve` is spawned without `detached`, so
 a server `lrd probe` started would die when the command exits.
 
 Which of them can report the port back differs, and the adapter says so honestly
