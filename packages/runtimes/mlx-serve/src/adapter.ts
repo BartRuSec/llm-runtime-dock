@@ -30,6 +30,7 @@ import {
   resolveAuthValue,
   suggestKeyForServedId,
   waitUntilHealthy,
+  runtimeEnv,
 } from '@llm-runtime-dock/core';
 import type { MlxServeOptions } from './options.js';
 import {
@@ -226,6 +227,7 @@ export const createMlxServeAdapter = (options: MlxServeAdapterOptions = {}): Mlx
     const managed = executor.spawn({
       command: binary,
       args: [...binaryArgs, ...serveArgs(runtime)],
+      env: runtimeEnv(runtime),
     });
     spawned.set(endpointKey(runtime), managed);
 

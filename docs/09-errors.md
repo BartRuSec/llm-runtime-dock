@@ -31,6 +31,7 @@ Handle at least:
 - a request on an API surface the target runtime does not serve
 - a coding agent configuration that cannot be parsed or written
 - a role mapped to a model whose runtime lacks the required surface
+- an `env_file` that is missing or malformed when a runtime starts
 - the resident slot is held by a model that cannot be released
 - a pinned model blocks the slot
 - unload fails or leaves more than one model resident
@@ -46,6 +47,7 @@ Mapped to OpenAI-style HTTP error responses:
 
 ```text
 RUNTIME_START_FAILED
+RUNTIME_ENV_INVALID
 RUNTIME_READY_TIMEOUT
 RUNTIME_MODEL_MISMATCH
 RUNTIME_STOP_FAILED

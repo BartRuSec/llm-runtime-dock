@@ -30,6 +30,7 @@ import {
   resolveAuthValue,
   suggestKeyForServedId,
   waitUntilHealthy,
+  runtimeEnv,
 } from '@llm-runtime-dock/core';
 import type { LmStudioOptions } from './options.js';
 import {
@@ -179,7 +180,7 @@ export const createLmStudioAdapter = (options: LmStudioAdapterOptions = {}): LmS
     let ownership: AcquireResult['ownership'];
 
     if (!status.running) {
-      await run(['server', 'start', '--port', String(configuredPort)]);
+      await run(['server', 'start', '--port', String(configuredPort)], { runtime });
       ownership = 'spawned';
     } else if (status.port === configuredPort) {
       ownership = 'attached';
@@ -206,15 +207,18 @@ export const createLmStudioAdapter = (options: LmStudioAdapterOptions = {}): LmS
 
     // The gateway assigns the identifier so identity verification has a stable
     // answer; `--identifier` is reserved in config for exactly that reason.
-    await run([
-      'load',
-      runtime.backendModel,
-      '--identifier',
-      servedModelId(runtime),
-      ...renderLmStudioArgs(runtime.options as LmStudioOptions),
-      ...runtime.extraArgs,
-      '--yes',
-    ]);
+    await run(
+      [
+        'load',
+        runtime.backendModel,
+        '--identifier',
+        servedModelId(runtime),
+        ...renderLmStudioArgs(runtime.options as LmStudioOptions),
+        ...runtime.extraArgs,
+        '--yes',
+      ],
+      { runtime },
+    );
 
     await enforceSingleResident(runtime, options.keepLoaded ?? []);
     return { ownership };
@@ -222,7 +226,10 @@ export const createLmStudioAdapter = (options: LmStudioAdapterOptions = {}): LmS
 
   /** Freeing the slot is `lms unload`. The server stays up (§19). */
   const release = async (runtime: RuntimeInstance): Promise<void> => {
-    const result = await run(['unload', servedModelId(runtime)], { allowFailure: true });
+    const result = await run(['unload', servedModelId(runtime)], {
+      allowFailure: true,
+      runtime,
+    });
     if (result.code !== 0) {
       // Unloading something already gone is benign; anything else is not.
       const loaded = await loadedIdentifiers();
@@ -241,7 +248,7 @@ export const createLmStudioAdapter = (options: LmStudioAdapterOptions = {}): LmS
   const start = async (runtime: RuntimeInstance): Promise<void> => {
     const status = await serverStatus();
     if (status.running) return;
-    await run(['server', 'start', '--port', String(port(runtime))]);
+    await run(['server', 'start', '--port', String(port(runtime))], { runtime });
   };
 
   /**
@@ -351,7 +358,7 @@ export const createLmStudioAdapter = (options: LmStudioAdapterOptions = {}): LmS
         runtime: runtime.id,
         stray: identifier,
       });
-      await run(['unload', identifier], { allowFailure: true });
+      await run(['unload', identifier], { allowFailure: true, runtime });
     }
     const remaining = (await loadedIdentifiers()).filter(
       (identifier) => identifier !== '' && !allowed.has(identifier),
@@ -417,11 +424,12 @@ export const createLmStudioAdapter = (options: LmStudioAdapterOptions = {}): LmS
 
   const run = async (
     args: string[],
-    options: { allowFailure?: boolean } = {},
+    options: { allowFailure?: boolean; runtime?: RuntimeInstance } = {},
   ): Promise<{ code: number | null; stdout: string; stderr: string }> => {
     const result = await executor.run({
       command: binary,
       args: [...binaryArgs, ...args],
+      env: options.runtime ? runtimeEnv(options.runtime) : undefined,
       timeoutMs: commandTimeoutMs,
     });
     if (result.code !== 0 && !options.allowFailure) {

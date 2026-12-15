@@ -574,6 +574,8 @@ runtimes:
       startup_timeout_ms: 120000
       shutdown_timeout_ms: 15000
 
+    # The runtime-level `env` / `env_file` ([§12](05-configuration.md#runtime-environment))
+    # apply to custom too; `process.env` above is layered on top and wins.
     health:
       url: http://127.0.0.1:8000/health
       timeout_ms: 5000

@@ -29,6 +29,7 @@ import {
   resolveAuthValue,
   waitUntilHealthy,
   waitUntilUnreachable,
+  runtimeEnv,
 } from '@llm-runtime-dock/core';
 import type { MtplxOptions } from './options.js';
 import {
@@ -297,6 +298,7 @@ export const createMtplxAdapter = (options: MtplxAdapterOptions = {}): MtplxAdap
     const managed = executor.spawn({
       command: binary,
       args: [...binaryArgs, ...args],
+      env: runtimeEnv(runtime),
     });
     spawned.set(runtime.id, managed);
 
@@ -336,6 +338,7 @@ export const createMtplxAdapter = (options: MtplxAdapterOptions = {}): MtplxAdap
       await executor.run({
         command: binary,
         args: [...binaryArgs, 'stop', '--port', String(port)],
+        env: runtimeEnv(runtime),
         timeoutMs: shutdownTimeoutMs,
       });
     } catch (error) {

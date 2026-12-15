@@ -1,7 +1,9 @@
 import { readFileSync } from 'node:fs';
+import { dirname, resolve as resolvePath } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import type * as z from 'zod';
 import type { AdapterRegistry } from '../registry.js';
+import { expandHome } from '../http/client.js';
 import { cliError } from '../errors.js';
 import type { CliError } from '../errors.js';
 import { toServerAuthConfig, type ServerAuthConfig } from '../server-auth.js';
@@ -190,6 +192,20 @@ const formatZodError = (error: z.ZodError): string => {
     .join('; ');
 };
 
+/**
+ * `env_file` paths made absolute: `~` expands, a relative path is read from the
+ * directory of the config file (not the cwd, which differs per launch). Only the
+ * paths are resolved here; the files are read when a process starts.
+ */
+const envFilesOf = (entry: RawRuntimeEntry, location: ConfigLocation): readonly string[] => {
+  const declared = entry.env_file;
+  if (declared === undefined) return [];
+  const list = typeof declared === 'string' ? [declared] : declared;
+  return list.map((path) =>
+    path.startsWith('~') ? expandHome(path) : resolvePath(dirname(location.path), path),
+  );
+};
+
 const buildConfig = (
   raw: RawConfig,
   location: ConfigLocation,
@@ -251,6 +267,8 @@ const buildConfig = (
       host: runtimeEntry.host ?? DEFAULT_HOST,
       port: runtimeEntry.port,
       options,
+      env: runtimeEntry.env ?? {},
+      envFiles: envFilesOf(runtimeEntry, location),
       extraArgs: entry.extra_args ?? [],
       keepResident: entry.keep_resident ?? false,
       disabled: entry.disabled ?? false,
