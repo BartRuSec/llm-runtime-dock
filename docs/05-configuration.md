@@ -124,6 +124,8 @@ A declared runtime:
 | `auth`                                                | optional upstream credential. A credential is a property of the server, not of a model                                              |
 | `surfaces`                                            | which API surfaces this server serves. `adapter: custom` only                                                                       |
 | `process` / `health` / `model_discovery` / `endpoint` | the custom adapter's declarative blocks ([§11](04-adapters.md#custom-adapter))                                                      |
+| `env`                                                 | environment variables for the process the gateway launches for this runtime (below). Names must match `[A-Za-z_][A-Za-z0-9_]*`      |
+| `env_file`                                            | a dotenv file, or a list of them, read when the process starts (below)                                                              |
 | `discovery`                                           | whether `lrd probe` may look at this runtime ([§22](07-discovery.md#runtime-discovery)); defaults to `true`                         |
 
 A model:
@@ -140,6 +142,34 @@ A model:
 | `disabled`        | keep this entry recorded and never serve it (below); defaults to `false`                                                                          |
 
 Quote `on`/`off`/`yes`/`no` option values. Some YAML parsers read them as booleans, and these runtimes expect the literal strings. Config validation should reject a boolean where an adapter declares an enum, rather than coercing it.
+
+#### Runtime environment
+
+`env` and `env_file` give the launched backend its environment — an API key or
+`HF_HOME`, say — without exporting it into the shell that runs `lrd serve`:
+
+```yaml
+runtimes:
+  mtplx:
+    adapter: mtplx
+    env: { HF_HOME: /data/hf }
+    env_file: [~/.secrets/mtplx.env, local.env]
+```
+
+Later wins: `process.env`, then each `env_file` in order, then `env`, then any
+variable the adapter reserves (Ollama's `OLLAMA_HOST`). For `adapter: custom`,
+the `process.env` block of the entry is applied last, so it overrides `env`.
+
+An `env_file` is dotenv text: `KEY=VALUE`, an optional `export `, `#` comments,
+and `'..'` or `".."` quoting. `~` expands to the home directory; a relative path
+is read from the directory of the config file, not the working directory. The
+file is read when the process **starts**, not when the config loads, so a secret
+never sits in the loaded configuration and a missing file fails only the start
+that needs it, with `RUNTIME_ENV_INVALID` naming the path.
+
+Values are never logged. An error names the file and line (and the key), never
+the line's content. `lrd apply`, `status` and `--json` do not print `env`. It does
+not change which server an entry resolves to.
 
 #### Two backends, two ports
 

@@ -28,6 +28,7 @@ import {
   suggestKeyForServedId,
   waitUntilHealthy,
   waitUntilUnreachable,
+  runtimeEnv,
 } from '@llm-runtime-dock/core';
 import type { CustomEntry } from './config.js';
 import { validateCustomOptions } from './config.js';
@@ -160,7 +161,7 @@ export const createCustomAdapter = (options: CustomAdapterOptions = {}): Runtime
       command: start.command[0] as string,
       args: start.command.slice(1),
       cwd: entry.process.cwd,
-      env: entry.process.env,
+      env: { ...runtimeEnv(runtime), ...entry.process.env },
       shell: start.shell === true,
     });
     spawned.set(runtime.id, managed);
@@ -204,7 +205,7 @@ export const createCustomAdapter = (options: CustomAdapterOptions = {}): Runtime
           command: stop.command[0] as string,
           args: stop.command.slice(1),
           cwd: entry.process.cwd,
-          env: entry.process.env,
+          env: { ...runtimeEnv(runtime), ...entry.process.env },
           shell: stop.shell === true,
           timeoutMs,
         });

@@ -25,7 +25,9 @@ const location = (): ConfigLocation => ({
   candidates: [],
   source: 'flag',
 });
-const adapter = createOmlxAdapter({ binary: 'omlx' });
+// Any binary that exists will do: the probe asks whether the executable resolves
+// before it asks the server anything, and a real `omlx` is not on every machine.
+const adapter = createOmlxAdapter({ binary: process.execPath });
 
 /** Serves the captured bodies, keyed by path. */
 const serving = async (

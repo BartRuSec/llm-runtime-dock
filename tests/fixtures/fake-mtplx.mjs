@@ -29,6 +29,16 @@ if (process.env.FAKE_ARGV_FILE) {
   appendFileSync(process.env.FAKE_ARGV_FILE, `${JSON.stringify(argv)}\n`);
 }
 
+// $FAKE_ENV_FILE receives the named variables ($FAKE_ENV_KEYS, comma separated)
+// as one JSON line, so a test can assert what the launched process inherited.
+if (process.env.FAKE_ENV_FILE && command === 'serve') {
+  const seen = {};
+  for (const key of (process.env.FAKE_ENV_KEYS ?? '').split(',').filter(Boolean)) {
+    seen[key] = process.env[key] ?? null;
+  }
+  appendFileSync(process.env.FAKE_ENV_FILE, `${JSON.stringify(seen)}\n`);
+}
+
 if (command === 'serve') {
   const model = flag('--model') ?? 'fake-model';
   const host = flag('--host') ?? '127.0.0.1';

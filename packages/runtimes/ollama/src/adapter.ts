@@ -30,6 +30,7 @@ import {
   resolveAuthValue,
   suggestKeyForServedId,
   waitUntilHealthy,
+  runtimeEnv,
 } from '@llm-runtime-dock/core';
 import type { OllamaOptions } from './options.js';
 import {
@@ -389,7 +390,7 @@ export const createOllamaAdapter = (options: OllamaAdapterOptions = {}): OllamaA
     const managed = executor.spawn({
       command: binary,
       args: [...binaryArgs, 'serve'],
-      env: serveEnv(runtime),
+      env: { ...runtimeEnv(runtime), ...serveEnv(runtime) },
     });
     spawned.set(endpointKey(runtime), managed);
     const ready = waitUntilHealthy(versionUrl(origin(runtime)), {

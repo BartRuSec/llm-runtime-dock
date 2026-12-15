@@ -468,6 +468,18 @@ runtimes:
 mtplx-resident` still probes it when you ask by name. Nothing else changes: the
 gateway starts, stops and proxies to it exactly as before.
 
+A runtime can also hand its launched process an environment — `env:` inline, and
+`env_file:` for a dotenv file (or a list) that is read when the process starts.
+`env` wins over the file, both win over the shell, and values never reach a log:
+
+```yaml
+runtimes:
+  mtplx:
+    adapter: mtplx
+    env: { HF_HOME: /data/hf }
+    env_file: ~/.secrets/mtplx.env
+```
+
 `lrd status` shows what is loaded and which model is currently answering:
 
 ```text

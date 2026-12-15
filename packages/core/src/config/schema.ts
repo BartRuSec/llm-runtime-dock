@@ -83,6 +83,18 @@ export const runtimeEntrySchema = z
      * serving — the gateway starts, stops and proxies to it as before.
      */
     discovery: z.boolean().optional(),
+    /**
+     * Environment for the processes the gateway launches for this runtime. Values
+     * are secrets more often than not, so they never reach a log or an error.
+     */
+    env: z
+      .record(
+        z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, 'must be a valid environment variable name'),
+        z.string(),
+      )
+      .optional(),
+    /** dotenv file(s) read when the process starts, not when the config loads. */
+    env_file: z.union([z.string().min(1), z.array(z.string().min(1)).nonempty()]).optional(),
   })
   .strict();
 

@@ -32,6 +32,7 @@ import {
   resolveAuthValue,
   suggestKeyForServedId,
   waitUntilHealthy,
+  runtimeEnv,
 } from '@llm-runtime-dock/core';
 import type { OmlxOptions } from './options.js';
 import {
@@ -229,6 +230,7 @@ export const createOmlxAdapter = (options: OmlxAdapterOptions = {}): OmlxAdapter
     const managed = executor.spawn({
       command: binary,
       args: [...binaryArgs, ...args],
+      env: runtimeEnv(runtime),
     });
     spawned.set(endpointKey(runtime), managed);
 

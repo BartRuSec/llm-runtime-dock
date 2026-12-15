@@ -45,6 +45,10 @@ export interface RuntimeInstance {
    * under the model's own. Core treats this as opaque.
    */
   readonly options: unknown;
+  /** Inline `env:` of the declared runtime. Secrets: never log or print. */
+  readonly env: Readonly<Record<string, string>>;
+  /** `env_file:` paths, absolute. Read lazily by `runtimeEnv` at process start. */
+  readonly envFiles: readonly string[];
   /** Raw argv escape hatch, already checked against the adapter's reserved list. */
   readonly extraArgs: readonly string[];
   /**
