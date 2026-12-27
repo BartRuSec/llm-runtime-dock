@@ -187,6 +187,8 @@ export const createScheduler = (options: SchedulerOptions): Scheduler => {
   let shuttingDown = false;
   /** Resolvers woken when the active lease count reaches zero. */
   let drainWaiters: Array<() => void> = [];
+  /** Re-checks for the pump waiter held back by `max_active_requests`. */
+  const capacityWaiters: Array<() => void> = [];
 
   const describe = (slot: Slot): ResidentStatus => ({
     modelId: slot.instance.id,
@@ -318,6 +320,8 @@ export const createScheduler = (options: SchedulerOptions): Scheduler => {
   const shutdown = async (): Promise<void> => {
     shuttingDown = true;
     clearIdle();
+    // Wake a waiter held at the capacity limit; it sees `shuttingDown`.
+    for (const check of [...capacityWaiters]) check();
     // A sweep already past its timer holds the pump's lock and is releasing the
     // occupant right now. Shutdown does not take that lock — it never needed to,
     // because until the idle timer existed nothing here ran without a request in
@@ -371,6 +375,27 @@ export const createScheduler = (options: SchedulerOptions): Scheduler => {
             settle(waiter, () => waiter.reject(abortError()));
             continue;
           }
+          // `max_active_requests`: the head waiter holds the pump until a lease on
+          // its slot frees up, which is what keeps the queue strictly FIFO.
+          const limit = waiter.instance.maxActiveRequests;
+          if (limit !== undefined && slot.leases >= limit) {
+            logger.debug('waiting for a free request slot', {
+              event: 'slot.capacity_wait',
+              runtime: waiter.instance.id,
+              requestId: waiter.requestId,
+              limit,
+            });
+            if ((await waitForCapacity(slot, limit, waiter)) === 'shutdown') {
+              settle(waiter, () =>
+                waiter.reject(gatewayError('RUNTIME_SLOT_BUSY', 'gateway is shutting down')),
+              );
+              continue;
+            }
+            if (waiter.signal?.aborted) {
+              settle(waiter, () => waiter.reject(abortError()));
+              continue;
+            }
+          }
           slot.leases += 1;
           settle(waiter, () => waiter.resolve(makeLease(slot)));
         } catch (error) {
@@ -392,6 +417,33 @@ export const createScheduler = (options: SchedulerOptions): Scheduler => {
       armIdle();
     }
   };
+
+  /**
+   * Resolve once `slot` has fewer than `limit` leases, or the waiter's client
+   * aborts, or the gateway shuts down. The caller re-checks the signal. The
+   * abort is listened to here because `acquire`'s `onAbort` only removes a
+   * waiter still in the queue, and this one was taken off it by the pump.
+   */
+  const waitForCapacity = (
+    slot: Slot,
+    limit: number,
+    waiter: Waiter,
+  ): Promise<'ready' | 'shutdown'> =>
+    new Promise<'ready' | 'shutdown'>((resolve) => {
+      const done = (outcome: 'ready' | 'shutdown'): void => {
+        waiter.signal?.removeEventListener('abort', onAbort);
+        const index = capacityWaiters.indexOf(check);
+        if (index >= 0) capacityWaiters.splice(index, 1);
+        resolve(outcome);
+      };
+      const onAbort = (): void => done('ready');
+      const check = (): void => {
+        if (shuttingDown) done('shutdown');
+        else if (slot.leases < limit) done('ready');
+      };
+      capacityWaiters.push(check);
+      waiter.signal?.addEventListener('abort', onAbort, { once: true });
+    });
 
   const settle = (waiter: Waiter, action: () => void): void => {
     waiter.settled = true;
@@ -417,6 +469,7 @@ export const createScheduler = (options: SchedulerOptions): Scheduler => {
           drainWaiters = [];
           for (const resolve of waiters) resolve();
         }
+        for (const check of [...capacityWaiters]) check();
         void pump();
       },
     };

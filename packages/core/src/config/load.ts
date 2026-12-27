@@ -271,6 +271,7 @@ const buildConfig = (
       envFiles: envFilesOf(runtimeEntry, location),
       extraArgs: entry.extra_args ?? [],
       keepResident: entry.keep_resident ?? false,
+      maxActiveRequests: entry.max_active_requests,
       disabled: entry.disabled ?? false,
       auth: toAuthConfig(runtimeEntry),
       raw: entry as Readonly<Record<string, unknown>>,

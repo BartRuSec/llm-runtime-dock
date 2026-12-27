@@ -61,6 +61,11 @@ export interface RuntimeInstance {
    */
   readonly keepResident: boolean;
   /**
+   * Gateway-side cap on concurrent leases for this entry; `undefined` means no
+   * limit. Over it, the scheduler's pump holds the next waiter (FIFO).
+   */
+  readonly maxActiveRequests: number | undefined;
+  /**
    * This entry is configuration only: it is never served (§12).
    *
    * It is omitted from `/v1/models`, refused by resolution (§13) so it can

@@ -313,16 +313,17 @@ On a runtime:
 
 On a model:
 
-| field             | meaning                                                                   |
-| ----------------- | ------------------------------------------------------------------------- |
-| the key           | the logical model id clients send and `/v1/models` returns                |
-| `runtime`         | the runtime that serves it. One that is not declared fails validation     |
-| `backend_model`   | the model reference the runtime itself understands                        |
-| `name` (optional) | name written into agent configs; falls back to `backend_model` when unset |
-| `options`         | model-scoped launch options, validated against that adapter's schema      |
-| `extra_args`      | raw argv escape hatch for flags the adapter does not name                 |
-| `keep_resident`   | keep this model loaded instead of unloading it on a switch (below)        |
-| `disabled`        | keep the entry in the file and never serve it (below)                     |
+| field                 | meaning                                                                              |
+| --------------------- | ------------------------------------------------------------------------------------ |
+| the key               | the logical model id clients send and `/v1/models` returns                           |
+| `runtime`             | the runtime that serves it. One that is not declared fails validation                |
+| `backend_model`       | the model reference the runtime itself understands                                   |
+| `name` (optional)     | name written into agent configs; falls back to `backend_model` when unset            |
+| `options`             | model-scoped launch options, validated against that adapter's schema                 |
+| `extra_args`          | raw argv escape hatch for flags the adapter does not name                            |
+| `max_active_requests` | cap concurrent requests to this model; extra requests queue (FIFO). Unset = no limit |
+| `keep_resident`       | keep this model loaded instead of unloading it on a switch (below)                   |
+| `disabled`            | keep the entry in the file and never serve it (below)                                |
 
 Put a server-scoped option on a model, or a model-scoped one on a runtime, and
 validation says so and names the block it belongs in. `extra_args` needs a
