@@ -117,6 +117,14 @@ export const modelEntrySchema = z
      */
     keep_resident: z.boolean().optional(),
     /**
+     * Gateway-side cap on concurrent requests to this entry. Over it, requests
+     * wait in FIFO order inside the scheduler; unset means no limit.
+     *
+     * Independent of any backend flag (MTPLX `--max-active-requests`): that one
+     * is the runtime's own and is not validated here.
+     */
+    max_active_requests: z.number().int().positive().optional(),
+    /**
      * Recorded, never served (§12, §13): omitted from `/v1/models`, refused by
      * resolution, and never written into a coding agent's configuration.
      *

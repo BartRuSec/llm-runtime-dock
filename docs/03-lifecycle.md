@@ -79,6 +79,8 @@ A kept entry is never released by a switch. Neither is the rotating occupant whe
 
 So `keep_resident` buys **memory residency, not concurrency**. The models sit in memory together; they still take turns answering, because the GPU they share cannot be split without both of them getting slower.
 
+**`max_active_requests` is a limit on leases, not on residency.** When an entry sets it and that many leases are already held, the pump keeps the next waiter — after the model is ready, before the lease is granted — until a lease is released. Because the pump is FIFO, that waiter blocks everything behind it, so order is strictly arrival order. A waiting request still counts in `queueDepth` and keeps the gateway from being idle; if its client aborts it is rejected at once, and shutdown rejects it like any other queued request.
+
 Which entries can be kept is decided at config load ([§12](05-configuration.md#configuration)), not at switch time. A `stop_server` runtime serves one model per server, so a kept entry there must own its runtime outright — an entry sharing that server could only be started by stopping it, which is exactly what the flag forbids. The check names the conflict and tells the user to declare a second runtime on its own port.
 
 The `models:` entry itself is one key:
