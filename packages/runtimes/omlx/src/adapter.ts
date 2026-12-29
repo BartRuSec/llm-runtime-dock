@@ -330,7 +330,16 @@ export const createOmlxAdapter = (options: OmlxAdapterOptions = {}): OmlxAdapter
         hint: `omlx start takes its port from oMLX's own settings, which the gateway does not read — check them and set the runtime's port: to match`,
       });
     }
-    return { url };
+    return {
+      url,
+      stop: async () => {
+        await executor.run({
+          command: binary,
+          args: [...binaryArgs, 'stop'],
+          timeoutMs: target.timeoutMs ?? startupTimeoutMs,
+        });
+      },
+    };
   };
 
   /**
@@ -605,6 +614,7 @@ export const createOmlxAdapter = (options: OmlxAdapterOptions = {}): OmlxAdapter
   return {
     id,
     modelRelease,
+    stopsSpawnedServerOnShutdown: true,
     defaultProbeTarget,
     probeQuestions,
     optionSpecs,

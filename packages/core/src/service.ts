@@ -159,6 +159,35 @@ export const createDockService = (options: DockServiceOptions): DockService => {
     return status();
   };
 
+  /**
+   * Release every model, then end the servers the gateway itself spawned.
+   *
+   * The scheduler only ever frees memory. For a runtime that unloads a model and
+   * keeps serving, that leaves the spawned server behind with nobody to stop it,
+   * and the idle sweep may already have emptied the slot, so this walks the
+   * configured runtimes rather than the loaded set.
+   */
+  const shutdown = async (): Promise<void> => {
+    await scheduler.shutdown();
+    const seen = new Set<string>();
+    for (const instance of config.models.values()) {
+      if (seen.has(instance.runtimeId)) continue;
+      seen.add(instance.runtimeId);
+      const adapter = registry.get(instance.adapterId);
+      if (!adapter.stopsSpawnedServerOnShutdown) continue;
+      try {
+        await adapter.stop(instance);
+      } catch (error) {
+        logger.error('failed to stop a spawned server during shutdown', {
+          event: 'runtime.stop_failed',
+          runtime: instance.runtimeId,
+          adapter: instance.adapterId,
+          error: (error as Error).message,
+        });
+      }
+    }
+  };
+
   return {
     config,
     registry,
@@ -169,7 +198,7 @@ export const createDockService = (options: DockServiceOptions): DockService => {
     usage,
     proxy,
     switchTo,
-    shutdown: () => scheduler.shutdown(),
+    shutdown,
   };
 };
 

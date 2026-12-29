@@ -151,9 +151,10 @@ adapter asks a server whether it is its own before claiming it, so discovery
 never writes a config aimed at the wrong backend.
 
 Two more flags for the awkward cases: `--interactive` asks per runtime what to
-probe and with what, and `--start` brings up a backend that supports daemon-style
-startup and probes it again. Ollama's foreground `serve` command is started by
-`lrd serve`, not by `lrd probe --start`.
+probe and with what, and `--run` starts a backend that the probe found down, without loading a
+model, and probes it again (`--start` is an alias). A foreground server (MTPLX,
+Ollama, mlx-serve) is left running in the background; the probe prints how to
+stop it.
 
 Nothing is written without `--save`, so that block is yours to copy and edit.
 

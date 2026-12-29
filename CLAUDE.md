@@ -353,6 +353,14 @@ adds `loadArgs`), so tests keep compiling against the concrete adapter.
   `acquire`/`release`, never `stop`.
 - **A `stop_server` runtime is stopped even when attached, not spawned**, and
   that is logged as "releasing foreign …".
+- **A server the gateway spawned is stopped on shutdown, even for an
+  `unload_model` runtime.** The scheduler only frees memory, so mlx-serve,
+  Ollama and oMLX would otherwise outlive `lrd serve`. `DockService.shutdown`
+  walks the _configured_ runtimes, not the loaded set (the idle sweep may have
+  emptied the slot), and calls `stop` where the adapter sets
+  `stopsSpawnedServerOnShutdown`. That flag is only for adapters whose `stop`
+  ends nothing but a server they spawned; a server the gateway attached to is
+  left running. LM Studio leaves it unset.
 - **One `DEFAULT_PORT` per adapter package.** It is read both by
   `defaultProbeTarget` and by the `port ?? default` fallback, and a test in each
   package pins the two together. Splitting them gives a probe that finds a server
@@ -360,13 +368,18 @@ adds `loadArgs`), so tests keep compiling against the concrete adapter.
   Ollama defaults to 11434;
   `probe()` asks a server whether it is its own before claiming it, and reports
   `foreign_server` when it is not.
-- **`probe --start` is per adapter, and MTPLX opts out on purpose.** LM Studio
-  and oMLX report nothing when their server is down, so starting it is what makes
-  the probe useful; Ollama and mlx-serve also require a running server but have no
-  daemon-style start command for probe; MTPLX reports its whole installed catalogue either way, so
-  starting it would load one model and then "discover" that model. `lms server
-start` reads its port back, `omlx start` cannot — it takes none — so oMLX
-  checks the endpoint it was given instead of trusting it.
+- **`probe --run` starts a backend with no model, for every adapter, and is
+  never implicit.** (`--start` is the old spelling, kept as an alias.) The
+  start must leave nothing resident, or the probe would "discover" the model it
+  just loaded. LM Studio (`lms server start`) and oMLX (`omlx start`) are
+  daemon-style; MTPLX (`serve --jit`), Ollama (`serve`) and mlx-serve
+  (`--serve`) are foreground, so they go through `ProcessExecutor.detach`
+  (own process group, unreferenced) and `startServer` reports how to stop them
+  in `note`. `lms server start` reads its port back, `omlx start` cannot — it
+  takes none — so oMLX checks the endpoint it was given instead of trusting it.
+  A `--jit` MTPLX answers `/health` with `{ok, model: null, jit}` and none of the
+  mode fields, which `isMtplxHealth` must keep accepting or the probe reports
+  its own server as foreign.
 - **`@inquirer/prompts` is imported in exactly one file**, `packages/cli/src/prompt.ts`.
   An adapter declares its probe questions as data (`probeQuestions`) and never
   learns how they are asked — the same rule that keeps `packages/core` free of

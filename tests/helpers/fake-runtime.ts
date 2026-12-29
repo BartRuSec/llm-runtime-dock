@@ -15,6 +15,8 @@ export interface FakeRuntimeOptions {
   readonly serveModel?: string;
   readonly multi?: boolean;
   readonly ollama?: boolean;
+  /** Answer with mlx-serve's `/v1/models` rows and `load-model` calls. */
+  readonly mlxServe?: boolean;
   readonly models?: readonly string[];
   readonly loaded?: readonly string[];
   readonly pinned?: readonly string[];
@@ -26,7 +28,7 @@ export interface FakeRuntimeOptions {
   readonly stopDelayMs?: number;
   readonly surfaces?: readonly string[];
   /** Answer `/health` the way this runtime does, so an adapter recognises it (§22). */
-  readonly healthFlavor?: 'mtplx';
+  readonly healthFlavor?: 'mtplx' | 'mtplx-jit';
   readonly streamChunks?: number;
   readonly streamDelayMs?: number;
   /** Pad every SSE chunk, so a client that does not read causes real backpressure. */
@@ -48,6 +50,7 @@ export const fakeRuntimeEnv = (options: FakeRuntimeOptions): Record<string, stri
   if (options.serveModel) env.FAKE_SERVE_MODEL = options.serveModel;
   if (options.multi) env.FAKE_MULTI = '1';
   if (options.ollama) env.FAKE_OLLAMA = '1';
+  if (options.mlxServe) env.FAKE_API_FLAVOR = 'mlx-serve';
   if (options.models) env.FAKE_MODELS = options.models.join(',');
   if (options.loaded) env.FAKE_LOADED = options.loaded.join(',');
   if (options.pinned) env.FAKE_PINNED = options.pinned.join(',');

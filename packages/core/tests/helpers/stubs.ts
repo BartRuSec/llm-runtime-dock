@@ -96,7 +96,12 @@ export const createStubAdapter = (options: StubAdapterOptions = {}): StubAdapter
       ? {
           startServer: async (target: ProbeStartTarget): Promise<ProbeStartResult> => {
             calls.push(`startServer:${target.host}:${target.port ?? ''}`);
-            return { url: options.startsAt as string };
+            return {
+              url: options.startsAt as string,
+              stop: async () => {
+                calls.push('stopServer');
+              },
+            };
           },
         }
       : {}),

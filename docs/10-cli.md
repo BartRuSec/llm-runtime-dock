@@ -183,7 +183,7 @@ lrd probe mtplx                                        # one runtime, or every r
 lrd probe mtplx --port=8001                            # one target, explicit port
 lrd probe mtplx --url=http://127.0.0.1:8000 --save     # ...and write it to the config
 lrd probe --interactive                                # ask what to probe, then offer to save
-lrd probe lm-studio --start                            # start it if it is down, then probe again
+lrd probe mtplx --run                                  # start it with no model if it is down, then probe again
 ```
 
 The argument names a declared runtime, or an adapter — in which case every
@@ -202,7 +202,7 @@ Options:
 --port <port>        override the port for a single probe target
 --api-key-env <VAR>  credential for runtimes that require one ([§22](07-discovery.md#runtime-discovery))
 --interactive        ask per runtime what to probe, then offer to save
---start              bring up a backend the probe found down, then probe again ([§22](07-discovery.md#runtime-discovery))
+--run                start a backend the probe found down, without loading a model, then probe again (`--start` is an alias) ([§22](07-discovery.md#runtime-discovery))
 --save               refresh this runtime's entries from what was found ([§22](07-discovery.md#runtime-discovery))
 --dry-run            with --save: print the resulting configuration and any
                      name conflicts, write nothing

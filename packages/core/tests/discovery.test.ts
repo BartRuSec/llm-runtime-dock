@@ -256,6 +256,39 @@ describe('writing discovered configuration', () => {
     expect(written).toContain('keep');
   });
 
+  it('reports every entry as stale when a running server answers with no models at all', () => {
+    const path = join(dir, 'config.yaml');
+    writeFileSync(path, twoRuntimes);
+
+    const result = saveDiscovery({
+      outcomes: [outcome('stub', 'http://127.0.0.1:8000', [])],
+      location: location(path),
+    });
+
+    // The last model was removed from the backend: the server is up and says so.
+    expect(result.stale).toEqual([{ id: 'old', adapter: 'stub', runtime: 'stub' }]);
+    expect(result.removed).toEqual([]);
+  });
+
+  it('says nothing about entries when the server was down', () => {
+    const path = join(dir, 'config.yaml');
+    writeFileSync(path, twoRuntimes);
+
+    const result = saveDiscovery({
+      outcomes: [
+        {
+          runtimeId: 'stub',
+          adapter: 'stub',
+          result: { status: 'not_running', url: 'http://127.0.0.1:8000' },
+          skipped: [],
+        },
+      ],
+      location: location(path),
+    });
+
+    expect(result.stale).toEqual([]);
+  });
+
   it('deletes a stale entry when, and only when, the caller approves it', () => {
     const path = join(dir, 'config.yaml');
     writeFileSync(path, twoRuntimes);

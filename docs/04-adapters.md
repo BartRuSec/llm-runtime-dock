@@ -456,7 +456,7 @@ Reserved ([§12](05-configuration.md#configuration)): `--host`, `--port`, `--api
 
 Surfaces: OpenAI and Anthropic. mlx-serve serves `/v1/messages`, which the gateway proxies ([§14](06-gateway-api.md#gateway-api)).
 
-The Ollama API, `/v1/responses`, embeddings, and the image, audio, video and 3D endpoints stay out of scope ([§30](01-overview.md#non-goals)). `probe --start` is not offered, since there is no daemon-style start command.
+The Ollama API, `/v1/responses`, embeddings, and the image, audio, video and 3D endpoints stay out of scope ([§30](01-overview.md#non-goals)). `probe --run` starts `mlx-serve --serve` detached; it loads models on demand, so nothing is resident.
 
 ---
 
@@ -481,8 +481,8 @@ residency: GET  /api/ps
 discovery: GET  /api/tags
 ```
 
-`ollama serve` is foreground, so `lrd probe --start` is intentionally not
-available. A healthy endpoint is attached rather than spawning a second server.
+`ollama serve` is foreground, so `lrd probe --run` starts it detached
+(`ProcessExecutor.detach`) and leaves it running. A healthy endpoint is attached rather than spawning a second server.
 The model load call is blocking and is therefore the readiness primitive.
 
 Unlike the other adapters, `probe` asks over HTTP first and only consults the

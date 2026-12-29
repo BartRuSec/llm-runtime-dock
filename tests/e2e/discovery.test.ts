@@ -57,6 +57,14 @@ describe('probe', () => {
     expect(outcome.result.models.map((m) => m.id)).toEqual(['qwen38']);
   });
 
+  it('recognises an MTPLX server started with --jit, which holds no model', async () => {
+    const port = await freePort();
+    running.push(await startFakeRuntime({ port, model: 'qwen38', healthFlavor: 'mtplx-jit' }));
+
+    const outcome = await probeAdapter(mtplx(), { url: `http://127.0.0.1:${port}` });
+    expect(outcome.result.status).toBe('running');
+  });
+
   it('reports Ollama installed models separately from its empty resident set', async () => {
     const port = await freePort();
     running.push(
@@ -183,6 +191,35 @@ describe('probe', () => {
     // The same server, probed by the adapter it does belong to.
     const mine = await probeAdapter(omlx(), { url: `http://127.0.0.1:${port}` });
     expect(mine.result.status).toBe('running');
+  });
+
+  it('starts MTPLX detached with --jit, so a probe can ask it without loading a model', async () => {
+    const port = await freePort();
+    process.env.FAKE_ARGV_FILE = join(dir.path, 'argv.jsonl');
+    const adapter = mtplx();
+    try {
+      const down = await probeAdapter(adapter, { url: `http://127.0.0.1:${port}` });
+      expect(down.result.status).toBe('not_running');
+
+      const started = await adapter.startServer!({ host: '127.0.0.1', port });
+      const up = await probeAdapter(adapter, { url: started.url });
+      expect(up.result.status).toBe('running');
+
+      await started.stop();
+      const gone = await probeAdapter(adapter, { url: started.url });
+      expect(gone.result.status).toBe('not_running');
+
+      const serve = readFileSync(process.env.FAKE_ARGV_FILE, 'utf8')
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as string[])
+        .find((argv) => argv.includes('serve'));
+      expect(serve).toContain('--jit');
+      expect(serve).not.toContain('--model');
+    } finally {
+      await fetch(`http://127.0.0.1:${port}/__shutdown`).catch(() => {});
+      delete process.env.FAKE_ARGV_FILE;
+    }
   });
 
   it('starts a backend it found down, and re-probes where it actually came up', async () => {

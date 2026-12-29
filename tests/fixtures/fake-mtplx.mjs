@@ -46,6 +46,8 @@ if (command === 'serve') {
   process.env.FAKE_MODEL = model;
   process.env.FAKE_HOST = host;
   process.env.FAKE_PORT = port;
+  // `--jit` serves no model, and its `/health` has no mode fields.
+  if (argv.includes('--jit')) process.env.FAKE_HEALTH_FLAVOR = 'mtplx-jit';
   await import(fileURLToPath(new URL('./fake-runtime.mjs', import.meta.url)));
 } else if (command === 'stop') {
   const port = flag('--port');
