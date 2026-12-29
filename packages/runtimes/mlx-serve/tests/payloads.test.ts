@@ -111,6 +111,32 @@ describe('mlx-serve probe', () => {
     }
   });
 
+  it('keeps a row that reports no capabilities, as an unloaded model does', async () => {
+    const other = createServer((req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(
+        req.url === '/health'
+          ? '{"status":"ok"}'
+          : JSON.stringify({
+              data: [{ id: 'org/unloaded', owned_by: 'mlx-serve', state: 'unloaded' }],
+              machine: { os: 'macos' },
+            }),
+      );
+    });
+    await new Promise<void>((resolve) => other.listen(0, '127.0.0.1', resolve));
+    const address = other.address();
+    const port = typeof address === 'object' && address ? address.port : 0;
+    try {
+      const result = await adapter.probe({ url: `http://127.0.0.1:${port}` });
+      expect(result.status).toBe('running');
+      if (result.status !== 'running') return;
+      expect(result.models.map((model) => model.id)).toEqual(['org/unloaded']);
+      expect(result.models[0]?.unusable).toBeUndefined();
+    } finally {
+      await new Promise<void>((resolve) => other.close(() => resolve()));
+    }
+  });
+
   it('does not claim a server that only answers /health', async () => {
     const other = createServer((req, res) => {
       res.writeHead(200, { 'content-type': 'application/json' });

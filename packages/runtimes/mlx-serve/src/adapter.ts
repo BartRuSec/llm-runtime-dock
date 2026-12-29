@@ -12,6 +12,8 @@ import type {
   OptionValidationContext,
   ProbeQuestion,
   ProbeResult,
+  ProbeStartResult,
+  ProbeStartTarget,
   ResidencyContext,
   ProbeTarget,
   ProcessExecutor,
@@ -121,6 +123,12 @@ export const createMlxServeAdapter = (options: MlxServeAdapterOptions = {}): Mlx
       label: 'environment variable holding the API key (blank for none)',
       type: 'string',
     },
+    {
+      key: 'start',
+      label: 'start the mlx-serve server if it is not running?',
+      type: 'confirm',
+      default: false,
+    },
   ];
 
   const validateOptions = (raw: unknown, context: OptionValidationContext): MlxServeOptions => {
@@ -187,12 +195,41 @@ export const createMlxServeAdapter = (options: MlxServeAdapterOptions = {}): Mlx
           suggestedId: suggestKeyForServedId(row.id),
           contextLength: row.context_length ?? undefined,
           // The server also lists image, audio, video and 3D models, which the
-          // gateway cannot route chat requests to.
-          ...(row.capabilities?.includes('chat')
-            ? {}
-            : { unusable: 'not a chat model (no chat capability)' }),
+          // gateway cannot route chat requests to. Only a list that omits `chat`
+          // says so: an unloaded row carries no `capabilities` at all, and
+          // reading that absence as "not a chat model" hid every such model.
+          ...(Array.isArray(row.capabilities) && !row.capabilities.includes('chat')
+            ? { unusable: 'not a chat model (no chat capability)' }
+            : {}),
         })),
     };
+  };
+
+  /**
+   * Bring the server up for `lrd probe --run` without loading a model (§22).
+   *
+   * `--serve` over the model directory loads models on demand by name, so nothing is resident at start.
+   * The command is foreground, so it is detached and left running: the probe
+   * has to be able to return while the server stays up.
+   */
+  const startServer = async (target: ProbeStartTarget): Promise<ProbeStartResult> => {
+    const port = target.port ?? DEFAULT_PORT;
+    const url = `http://${target.host}:${port}`;
+    const started = await executor.detach({
+      command: binary,
+      args: [...binaryArgs, ...['--serve', '--host', target.host, '--port', String(port)]],
+      env: {},
+    });
+    try {
+      await waitUntilHealthy(joinUrl(url, 'health'), {
+        timeoutMs: target.timeoutMs ?? startupTimeoutMs,
+      });
+    } catch (error) {
+      // Never leave a server behind that the caller will not hear about.
+      await started.stop(5_000);
+      throw error;
+    }
+    return { url, stop: () => started.stop() };
   };
 
   const acquire = async (
@@ -512,6 +549,7 @@ export const createMlxServeAdapter = (options: MlxServeAdapterOptions = {}): Mlx
     serverScopedOptionKeys,
     validateOptions,
     probe,
+    startServer,
     acquire,
     release,
     start,

@@ -87,12 +87,12 @@ describe('ollama options', () => {
     ).not.toThrow();
   });
 
-  it('keeps all options server-scoped and does not offer probe start', () => {
+  it('keeps all options server-scoped and offers probe --run', () => {
     expect([...adapter.serverScopedOptionKeys].sort()).toEqual(
       [...OLLAMA_SERVER_SCOPED_OPTION_KEYS].sort(),
     );
-    expect(adapter.probeQuestions.some((question) => question.key === 'start')).toBe(false);
-    expect(adapter.startServer).toBeUndefined();
+    expect(adapter.probeQuestions.some((question) => question.key === 'start')).toBe(true);
+    expect(adapter.startServer).toBeDefined();
   });
 
   it('pins one DEFAULT_PORT to both the probe target and the port fallback', async () => {

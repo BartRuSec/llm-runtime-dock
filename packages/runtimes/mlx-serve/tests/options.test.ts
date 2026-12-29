@@ -140,9 +140,9 @@ models:
     ]);
   });
 
-  it('offers no probe --start, because there is no daemon-style start command', () => {
-    expect(adapter.startServer).toBeUndefined();
-    expect(adapter.probeQuestions.some((question) => question.key === 'start')).toBe(false);
+  it('offers probe --run, started detached because `--serve` is foreground', () => {
+    expect(adapter.startServer).toBeDefined();
+    expect(adapter.probeQuestions.some((question) => question.key === 'start')).toBe(true);
   });
 
   it('refuses the flags the gateway owns', () => {

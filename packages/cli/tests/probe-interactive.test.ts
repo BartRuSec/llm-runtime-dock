@@ -43,7 +43,14 @@ const stubAdapter = (options: StubOptions): RuntimeAdapter =>
       return { status: 'running', url: target.url, models: [{ id: 'found' }] };
     },
     ...(options.startsAt !== undefined
-      ? { startServer: async () => ({ url: options.startsAt as string }) }
+      ? {
+          startServer: async () => ({
+            url: options.startsAt as string,
+            stop: async () => {
+              options.seen.push('stopped');
+            },
+          }),
+        }
       : {}),
   }) as unknown as RuntimeAdapter;
 
@@ -129,8 +136,24 @@ describe('probe --start', () => {
     const h = harness(stubAdapter({ seen, startsAt: 'http://127.0.0.1:9999' }));
 
     expect(await h.run(['probe', 'stub', '--start'])).toBe(0);
-    expect(seen).toEqual(['http://127.0.0.1:8000', 'http://127.0.0.1:9999']);
+    // The server the probe started is put away once it has been asked.
+    expect(seen).toEqual(['http://127.0.0.1:8000', 'http://127.0.0.1:9999', 'stopped']);
     expect(h.out.join('\n')).toContain('running, serving 1 model');
+  });
+
+  it('leaves a backend that was already running alone: no start, no stop', async () => {
+    const seen: string[] = [];
+    const adapter = stubAdapter({ seen, startsAt: 'http://127.0.0.1:9999' });
+    // Up from the first question, so there is nothing for `--run` to start.
+    (adapter as { probe: unknown }).probe = async (target: ProbeTarget): Promise<ProbeResult> => {
+      seen.push(target.url);
+      return { status: 'running', url: target.url, models: [{ id: 'found' }] };
+    };
+
+    const h = harness(adapter);
+    expect(await h.run(['probe', 'stub', '--start'])).toBe(0);
+    expect(seen).toEqual(['http://127.0.0.1:8000']);
+    expect(h.err.join('\n')).not.toContain('stopped:');
   });
 
   it('refuses actionably on an adapter that cannot be started from a probe', async () => {

@@ -73,11 +73,25 @@ export interface ManagedProcess {
   error(): Error | undefined;
 }
 
+export interface DetachedProcess {
+  readonly pid: number | undefined;
+  /** Terminate the process and its group; forced after `timeoutMs` (Unix only). */
+  stop(timeoutMs?: number): Promise<void>;
+}
+
 export interface ProcessExecutor {
   /** Run to completion and capture output. */
   run(spec: RunSpec): Promise<RunResult>;
   /** Start a long-lived process and track it. */
   spawn(spec: SpawnSpec): ManagedProcess;
+  /**
+   * Start a process that outlives this one: own process group, no pipes,
+   * unreferenced. Used by `lrd probe --run`, whose server must keep running
+   * after the command returns. Resolves once the process exists, rejects when
+   * it cannot be spawned (e.g. ENOENT). `stop` ends it again: the probe that
+   * started it is also the one that cleans it up.
+   */
+  detach(spec: RunSpec): Promise<DetachedProcess>;
   /** Is this executable resolvable on PATH? Used by `lrd doctor`. */
   which(command: string): Promise<boolean>;
 }
@@ -194,6 +208,40 @@ const createManagedProcess = (
   };
 };
 
+const isAlive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * End a detached process. It leads its own group (`detached: true`), so the
+ * group is signalled and a server's own children go with it. Windows has no
+ * groups or signals: `kill` terminates outright.
+ */
+const stopDetached = async (
+  pid: number | undefined,
+  timeoutMs = DEFAULT_STOP_TIMEOUT_MS,
+): Promise<void> => {
+  if (pid === undefined) return;
+  const signal = (name: NodeJS.Signals): void => {
+    try {
+      process.kill(process.platform === 'win32' ? pid : -pid, name);
+    } catch {
+      // Already gone.
+    }
+  };
+  signal('SIGTERM');
+  const deadline = Date.now() + timeoutMs;
+  while (isAlive(pid) && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  if (isAlive(pid)) signal('SIGKILL');
+};
+
 export const createProcessExecutor = (logger: Logger = nullLogger): ProcessExecutor => {
   const run = async (spec: RunSpec): Promise<RunResult> => {
     const timeoutMs = spec.timeoutMs ?? DEFAULT_RUN_TIMEOUT_MS;
@@ -278,6 +326,24 @@ export const createProcessExecutor = (logger: Logger = nullLogger): ProcessExecu
     return managed;
   };
 
+  const detach = async (spec: RunSpec): Promise<DetachedProcess> => {
+    logger.info('spawning detached process', { event: 'process.detach', command: describe(spec) });
+    return await new Promise((resolve, reject) => {
+      const child = spawn(spec.command, [...spec.args], {
+        cwd: spec.cwd,
+        env: buildEnv(spec.env),
+        shell: spec.shell === true,
+        stdio: 'ignore',
+        detached: true,
+      });
+      child.once('error', (cause: Error) => reject(executableError(spec, cause)));
+      child.once('spawn', () => {
+        child.unref();
+        resolve({ pid: child.pid, stop: (timeoutMs) => stopDetached(child.pid, timeoutMs) });
+      });
+    });
+  };
+
   const which = async (command: string): Promise<boolean> => {
     // `which`/`where` themselves take the command as a single argv element,
     // so nothing is interpolated into a shell string.
@@ -290,7 +356,7 @@ export const createProcessExecutor = (logger: Logger = nullLogger): ProcessExecu
     }
   };
 
-  return { run, spawn: spawnProcess, which };
+  return { run, spawn: spawnProcess, detach, which };
 };
 
 const executableError = (spec: RunSpec, cause: unknown): CliError => {

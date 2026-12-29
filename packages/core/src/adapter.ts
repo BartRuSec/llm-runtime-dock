@@ -103,12 +103,11 @@ export interface RuntimeAdapter {
 
   /**
    * Bring this runtime's server up from a probe, and report where it landed
-   * (§22). Optional: `lrd probe --start` refuses, naming why, where it is absent.
+   * (§22). Optional: `lrd probe --run` refuses, naming why, where it is absent.
    *
-   * Present only where the runtime has a *daemon-style* CLI command — one that
-   * returns while the server keeps running. `ProcessExecutor.spawn` is
-   * `detached: false`, so a server this process spawned would die with `lrd
-   * probe`; an adapter whose only start path is a foreground `serve` omits this.
+   * Where the only start path is a foreground `serve`, use `executor.detach`:
+   * `ProcessExecutor.spawn` is `detached: false`, so a server spawned that way
+   * would die with `lrd probe`. The start must load no model.
    *
    * It is not `start(runtime)`: that takes a `RuntimeInstance` carrying a
    * `backend_model`, which a probe by definition has not got.

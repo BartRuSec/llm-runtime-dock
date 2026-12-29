@@ -235,6 +235,7 @@ const executorReturning = (stdout: string): ProcessExecutor => ({
   spawn: () => {
     throw new Error('not used');
   },
+  detach: async () => ({ pid: undefined, stop: async () => {} }),
   which: async () => true,
 });
 

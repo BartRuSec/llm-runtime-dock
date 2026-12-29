@@ -176,6 +176,11 @@ export interface ProbeStartTarget {
 export interface ProbeStartResult {
   /** The endpoint the server actually came up on, read back from the runtime. */
   readonly url: string;
+  /**
+   * Shut down what `startServer` started. `lrd probe --run` calls it once the
+   * probe is done, so asking a backend what it serves leaves nothing running.
+   */
+  readonly stop: () => Promise<void>;
 }
 
 export interface DiscoveredModel {

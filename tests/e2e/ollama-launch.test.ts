@@ -19,6 +19,9 @@ describe('ollama launch', () => {
   });
   afterEach(async () => {
     await service?.shutdown().catch(() => {});
+    // Shutdown releases the model but, by design, not a server it did not
+    // exclusively own, so the fixture would outlive the test run.
+    await fetch(`http://127.0.0.1:${port}/__shutdown`).catch(() => {});
   });
 
   it('spawns through OLLAMA_HOST and loads the model', async () => {

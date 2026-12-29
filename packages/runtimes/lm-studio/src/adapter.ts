@@ -393,7 +393,15 @@ export const createLmStudioAdapter = (options: LmStudioAdapterOptions = {}): LmS
 
     const status = await serverStatus();
     const port = status.port ?? target.port ?? DEFAULT_PORT;
-    return { url: `http://${target.host}:${port}` };
+    return {
+      url: `http://${target.host}:${port}`,
+      // Only reachable for a server this probe found down and started itself. It
+      // is not `stop()`, which refuses on purpose: that guards a server the
+      // gateway shares with the app, and this one the probe has just created.
+      stop: async () => {
+        await run(['server', 'stop'], { allowFailure: true });
+      },
+    };
   };
 
   const loadedIdentifiers = async (): Promise<string[]> => {

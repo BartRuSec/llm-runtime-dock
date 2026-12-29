@@ -391,8 +391,16 @@ export const saveDiscovery = (options: SaveDiscoveryOptions): SaveDiscoveryResul
   // A runtime counts as probed once it reported anything to configure — a
   // runtime whose server is down but whose models are installed locally is the
   // normal case for a single-model runtime, and is exactly what needs writing.
+  //
+  // A server that *answered* with nothing counts too: the last model having been
+  // removed is exactly the case where every configured entry is stale, and an
+  // empty answer from a running server is an answer, not an absence of one. A
+  // server that is down, foreign or asking for a credential says nothing, so
+  // those still do not count.
   const probedRuntimes = new Set(
-    options.outcomes.filter((o) => discoveredModels(o).length > 0).map((o) => o.runtimeId),
+    options.outcomes
+      .filter((o) => o.result.status === 'running' || discoveredModels(o).length > 0)
+      .map((o) => o.runtimeId),
   );
 
   // Existing models, by id, with the runtime key that owns them. `''` means the

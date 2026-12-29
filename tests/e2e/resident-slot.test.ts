@@ -106,6 +106,11 @@ models:
   afterEach(async () => {
     await harness.service.shutdown();
     for (const server of servers.splice(0)) await server.stop();
+    // The gateway releases a model, not an oMLX server it spawned, so the
+    // fixture has to be shut down here or it outlives the run.
+    for (const port of [harness.omlxPort, harness.mtplxPort]) {
+      await fetch(`http://127.0.0.1:${port}/__shutdown`).catch(() => {});
+    }
   });
 
   it('keeps exactly one model resident across oMLX → MTPLX → oMLX', async () => {

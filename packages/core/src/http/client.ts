@@ -79,7 +79,7 @@ export const probeHealth = async (
   try {
     response = await httpRequest(url, options);
   } catch (error) {
-    return { state: 'unreachable', detail: (error as Error).message };
+    return { state: 'unreachable', detail: describeNetworkError(error) };
   }
   const body = parseBody(response.text);
   if (response.status === 503) {
@@ -94,6 +94,22 @@ export const probeHealth = async (
     return { state: 'ready', httpStatus: response.status, body };
   }
   return { state: 'error', httpStatus: response.status, detail: shortDetail(response.text) };
+};
+
+/**
+ * Node's `fetch` reports every network failure as `TypeError: fetch failed` and
+ * keeps the real reason on `cause`, so the bare message says nothing about
+ * whether the port was closed, the host unknown or the request timed out.
+ */
+const describeNetworkError = (error: unknown): string => {
+  const message = error instanceof Error ? error.message : String(error);
+  const cause = error instanceof Error ? (error as { cause?: unknown }).cause : undefined;
+  const code = (cause as { code?: unknown } | undefined)?.code;
+  if (code === 'ECONNREFUSED') return 'connection refused';
+  if (code === 'ENOTFOUND') return 'host not found';
+  if (code === 'ETIMEDOUT' || code === 'UND_ERR_CONNECT_TIMEOUT') return 'connection timed out';
+  if (typeof code === 'string') return code;
+  return message;
 };
 
 const parseBody = (text: string): unknown => {

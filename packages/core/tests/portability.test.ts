@@ -10,6 +10,24 @@ import { createProcessExecutor, expandHome } from '../src/index.js';
  * executables or the shell has to be written for both.
  */
 
+describe('detached start', () => {
+  it('rejects when the executable does not exist', async () => {
+    await expect(
+      createProcessExecutor().detach({ command: 'lrd-no-such-binary', args: [] }),
+    ).rejects.toThrow();
+  });
+
+  it('returns once the process exists and does not wait for it to finish', async () => {
+    const started = Date.now();
+    const { pid } = await createProcessExecutor().detach({
+      command: process.execPath,
+      args: ['-e', 'setTimeout(() => {}, 1500)'],
+    });
+    expect(pid).toBeGreaterThan(0);
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+});
+
 describe('home expansion', () => {
   it('accepts either separator after the tilde', () => {
     // A configuration file is portable, and `~/.some-runtime/api-key` is what

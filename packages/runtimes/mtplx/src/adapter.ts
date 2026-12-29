@@ -12,6 +12,8 @@ import type {
   OptionValidationContext,
   ProbeQuestion,
   ProbeResult,
+  ProbeStartResult,
+  ProbeStartTarget,
   ProbeTarget,
   ProcessExecutor,
   RuntimeAdapter,
@@ -112,6 +114,12 @@ export const createMtplxAdapter = (options: MtplxAdapterOptions = {}): MtplxAdap
       label: 'environment variable holding the API key (blank for none)',
       type: 'string',
     },
+    {
+      key: 'start',
+      label: 'start the MTPLX server (no model loaded) if it is not running?',
+      type: 'confirm',
+      default: false,
+    },
   ];
 
   const validateOptions = (raw: unknown, context: OptionValidationContext): MtplxOptions => {
@@ -161,10 +169,9 @@ export const createMtplxAdapter = (options: MtplxAdapterOptions = {}): MtplxAdap
 
     const headers: Record<string, string> = {};
     if (target.apiKey) headers.authorization = `Bearer ${target.apiKey}`;
-    const response = await httpJson<{ data?: Array<{ id?: string; context_length?: number }> }>(
-      joinUrl(target.url, 'v1/models'),
-      { headers, timeoutMs: target.timeoutMs ?? 5_000 },
-    );
+    const response = await httpJson<{
+      data?: Array<{ id?: string; context_length?: number; loaded?: boolean }>;
+    }>(joinUrl(target.url, 'v1/models'), { headers, timeoutMs: target.timeoutMs ?? 5_000 });
     if (response.status === 401 || response.status === 403) {
       return { status: 'auth_required', url: target.url, detail: `HTTP ${response.status}` };
     }
@@ -181,7 +188,11 @@ export const createMtplxAdapter = (options: MtplxAdapterOptions = {}): MtplxAdap
       url: target.url,
       models: response.body.data
         .filter(
-          (entry): entry is { id: string; context_length?: number } => typeof entry.id === 'string',
+          (entry): entry is { id: string; context_length?: number } =>
+            // A `serve --jit` server lists every installed model here and marks
+            // the ones it has not loaded `loaded: false`. Those are the
+            // catalogue (`available`), not what is being served.
+            typeof entry.id === 'string' && entry.loaded !== false,
         )
         .map((entry) => ({ id: entry.id, contextLength: entry.context_length })),
       available,
@@ -253,6 +264,43 @@ export const createMtplxAdapter = (options: MtplxAdapterOptions = {}): MtplxAdap
    * slot and must be stopped before the right one starts — even though the
    * gateway did not start it (§18).
    */
+  /**
+   * Bring the server up for `lrd probe --run` without loading a model (§22).
+   *
+   * `--jit` loads installed models per request, so the server comes up with no model resident (`/health` reports `model: null`).
+   * The command is foreground, so it is detached and left running: the probe
+   * has to be able to return while the server stays up.
+   */
+  const startServer = async (target: ProbeStartTarget): Promise<ProbeStartResult> => {
+    const port = target.port ?? DEFAULT_PORT;
+    const url = `http://${target.host}:${port}`;
+    const started = await executor.detach({
+      command: binary,
+      args: [...binaryArgs, ...['serve', '--jit', '--host', target.host, '--port', String(port)]],
+      env: {},
+    });
+    try {
+      await waitUntilHealthy(joinUrl(url, 'health'), {
+        timeoutMs: target.timeoutMs ?? startupTimeoutMs,
+      });
+    } catch (error) {
+      // Never leave a server behind that the caller will not hear about.
+      await started.stop(5_000);
+      throw error;
+    }
+    return {
+      url,
+      stop: async () => {
+        await executor.run({
+          command: binary,
+          args: [...binaryArgs, 'stop', '--host', target.host, '--port', String(port)],
+          timeoutMs: 30_000,
+        });
+        await started.stop(5_000);
+      },
+    };
+  };
+
   const acquire = async (
     runtime: RuntimeInstance,
     options: WaitOptions = {},
@@ -522,6 +570,7 @@ export const createMtplxAdapter = (options: MtplxAdapterOptions = {}): MtplxAdap
     serverScopedOptionKeys,
     validateOptions,
     probe,
+    startServer,
     acquire,
     release,
     start,
@@ -552,6 +601,9 @@ export const createMtplxAdapter = (options: MtplxAdapterOptions = {}): MtplxAdap
 const isMtplxHealth = (body: unknown): boolean => {
   if (!body || typeof body !== 'object') return false;
   const record = body as Record<string, unknown>;
+  // A `serve --jit` server holds no model, so it has no mode to report: its
+  // `/health` is `{ok, model: null, jit: {...}}`.
+  if (record.jit && typeof record.jit === 'object') return true;
   if (typeof record.generation_mode === 'string') return true;
   if (typeof record.runtime_mode === 'string') return true;
   const startup = record.startup;

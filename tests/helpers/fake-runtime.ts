@@ -26,7 +26,7 @@ export interface FakeRuntimeOptions {
   readonly stopDelayMs?: number;
   readonly surfaces?: readonly string[];
   /** Answer `/health` the way this runtime does, so an adapter recognises it (§22). */
-  readonly healthFlavor?: 'mtplx';
+  readonly healthFlavor?: 'mtplx' | 'mtplx-jit';
   readonly streamChunks?: number;
   readonly streamDelayMs?: number;
   /** Pad every SSE chunk, so a client that does not read causes real backpressure. */

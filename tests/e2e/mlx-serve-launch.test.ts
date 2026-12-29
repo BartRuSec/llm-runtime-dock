@@ -52,6 +52,9 @@ models:
 
   afterEach(async () => {
     await service.shutdown().catch(() => {});
+    // Shutdown releases models, not the mlx-serve server it spawned, so the
+    // fixture has to be shut down here or it outlives the run.
+    await fetch(`http://127.0.0.1:${port}/__shutdown`).catch(() => {});
     delete process.env.FAKE_ARGV_FILE;
     delete process.env.FAKE_MODELS;
     dir.cleanup();

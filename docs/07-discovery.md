@@ -104,9 +104,9 @@ this runtime reports **not this runtime** — distinct from "not running", becau
 the port is _taken_. Neither writes a `runtimes:` entry, and neither makes a
 configured model stale.
 
-Probing is read-only, with exactly one flag-gated exception: `--start` brings up
+Probing is read-only, with exactly one flag-gated exception: `--run` (alias `--start`) brings up
 a server the probe has just found **down**, and then probes again. Nothing else
-about a probe starts, stops, loads or unloads anything — and `--start` itself
+about a probe starts, stops, loads or unloads anything — and `--run` itself
 never stops anything, never loads a model, and never touches a server that
 answered.
 
@@ -130,7 +130,7 @@ there and wants a key, which is `auth_required`, not somebody else's server.
 
 #### Starting a backend from a probe
 
-`--start` exists because the most common probe result on a laptop is "not
+`--run` exists because the most common probe result on a laptop is "not
 running", and the next thing the user does is start the thing by hand and probe
 again.
 
