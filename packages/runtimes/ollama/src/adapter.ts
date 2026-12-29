@@ -6,12 +6,15 @@ import type {
   Endpoint,
   HealthStatus,
   IdentityCheck,
+  LaunchStep,
   Logger,
   ManagedProcess,
   ModelInfo,
   OptionValidationContext,
   ProbeQuestion,
   ProbeResult,
+  ProbeStartResult,
+  ProbeStartTarget,
   ProbeTarget,
   ProcessExecutor,
   ResidencyContext,
@@ -30,6 +33,7 @@ import {
   resolveAuthValue,
   suggestKeyForServedId,
   waitUntilHealthy,
+  runtimeEnv,
 } from '@llm-runtime-dock/core';
 import type { OllamaOptions } from './options.js';
 import {
@@ -135,9 +139,12 @@ export const createOllamaAdapter = (options: OllamaAdapterOptions = {}): OllamaA
       label: 'environment variable holding the API key (blank for none)',
       type: 'string',
     },
-    // No `start` question: `ollama serve` is foreground, and `ProcessExecutor.spawn`
-    // is `detached: false`, so a server started from a probe would die with the
-    // CLI. `startServer` is deliberately absent for the same reason.
+    {
+      key: 'start',
+      label: 'start the Ollama server if it is not running?',
+      type: 'confirm',
+      default: false,
+    },
   ];
 
   const bearer = (value: string | undefined): Record<string, string> =>
@@ -382,15 +389,26 @@ export const createOllamaAdapter = (options: OllamaAdapterOptions = {}): OllamaA
     }
   };
 
+  /** The one spawn `start` performs; `launchPlan` previews it with no inherited env. */
+  const launchCommand = (runtime: RuntimeInstance, base: NodeJS.ProcessEnv = process.env) => ({
+    command: binary,
+    args: [...binaryArgs, 'serve'],
+    env: { ...runtimeEnv(runtime, base), ...serveEnv(runtime) },
+  });
+
+  const launchPlan = (runtime: RuntimeInstance): LaunchStep[] => [
+    { kind: 'command', purpose: 'serve', ...launchCommand(runtime, {}) },
+    {
+      kind: 'note',
+      text: `the model "${runtime.backendModel}" is then loaded over HTTP by the gateway, not by a command`,
+    },
+  ];
+
   const start = async (runtime: RuntimeInstance, wait: WaitOptions = {}): Promise<void> => {
     // `ollama serve` takes no flags — every knob is an environment variable —
     // so there is no argv to render and `extra_args` is refused at load time.
     // It is also foreground, which is why `lrd probe --start` is unavailable.
-    const managed = executor.spawn({
-      command: binary,
-      args: [...binaryArgs, 'serve'],
-      env: serveEnv(runtime),
-    });
+    const managed = executor.spawn(launchCommand(runtime));
     spawned.set(endpointKey(runtime), managed);
     const ready = waitUntilHealthy(versionUrl(origin(runtime)), {
       timeoutMs: wait.timeoutMs ?? startupTimeoutMs,
@@ -430,6 +448,33 @@ export const createOllamaAdapter = (options: OllamaAdapterOptions = {}): OllamaA
     ...renderOllamaEnv(runtime.options as OllamaOptions),
     OLLAMA_HOST: `${runtime.host}:${portOf(runtime)}`,
   });
+
+  /**
+   * Bring the server up for `lrd probe --run` without loading a model (§22).
+   *
+   * `ollama serve` loads nothing until a request names a model.
+   * The command is foreground, so it is detached and left running: the probe
+   * has to be able to return while the server stays up.
+   */
+  const startServer = async (target: ProbeStartTarget): Promise<ProbeStartResult> => {
+    const port = target.port ?? DEFAULT_PORT;
+    const url = `http://${target.host}:${port}`;
+    const started = await executor.detach({
+      command: binary,
+      args: [...binaryArgs, ...['serve']],
+      env: { OLLAMA_HOST: `${target.host}:${port}` },
+    });
+    try {
+      await waitUntilHealthy(joinUrl(url, 'api/version'), {
+        timeoutMs: target.timeoutMs ?? startupTimeoutMs,
+      });
+    } catch (error) {
+      // Never leave a server behind that the caller will not hear about.
+      await started.stop(5_000);
+      throw error;
+    }
+    return { url, stop: () => started.stop() };
+  };
 
   const acquire = async (
     runtime: RuntimeInstance,
@@ -543,6 +588,7 @@ export const createOllamaAdapter = (options: OllamaAdapterOptions = {}): OllamaA
   return {
     id,
     modelRelease,
+    stopsSpawnedServerOnShutdown: true,
     defaultProbeTarget,
     probeQuestions,
     optionSpecs: OLLAMA_OPTION_SPECS,
@@ -550,6 +596,7 @@ export const createOllamaAdapter = (options: OllamaAdapterOptions = {}): OllamaA
     serverScopedOptionKeys: OLLAMA_SERVER_SCOPED_OPTION_KEYS,
     validateOptions,
     probe,
+    startServer,
     acquire,
     release,
     start,
@@ -564,6 +611,7 @@ export const createOllamaAdapter = (options: OllamaAdapterOptions = {}): OllamaA
     declaredLimits,
     requiredExecutables,
     logs,
+    launchPlan,
     serveEnv,
   };
 };

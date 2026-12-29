@@ -12,6 +12,7 @@ import { runKeyGenerate } from './commands/key.js';
 import { runProbe } from './commands/probe.js';
 import { runServe } from './commands/serve.js';
 import {
+  runCommand,
   runLogs,
   runModels,
   runRuntimes,
@@ -30,6 +31,7 @@ export { runKeyGenerate } from './commands/key.js';
 export { runProbe } from './commands/probe.js';
 export { runServe } from './commands/serve.js';
 export {
+  runCommand,
   runLogs,
   runModels,
   runRuntimes,
@@ -203,7 +205,11 @@ export const runCli = async (options: RunCliOptions): Promise<number> => {
     .option('--port <port>', 'override the port for a single probe target', Number)
     .option('--api-key-env <VAR>', 'credential for runtimes that require one')
     .option('--interactive', 'ask per runtime what to probe, then offer to save')
-    .option('--start', 'bring up a backend the probe found down, then probe again')
+    .option(
+      '--run',
+      'start a backend the probe found down, without loading a model, then probe again',
+    )
+    .option('--start', 'alias for --run')
     .option('--save', "refresh this runtime's entries from what was found")
     .option('--dry-run', 'with --save: print the result and any conflicts, write nothing')
     .option('--force', 'with --save: remove configured models the probe did not find, unasked')
@@ -217,13 +223,17 @@ export const runCli = async (options: RunCliOptions): Promise<number> => {
           apiKeyEnv?: string;
           interactive?: boolean;
           start?: boolean;
+          run?: boolean;
           save?: boolean;
           dryRun?: boolean;
           force?: boolean;
         },
         command: Command,
       ) => {
-        await runProbe(contextFor(command), runtime, local);
+        await runProbe(contextFor(command), runtime, {
+          ...local,
+          start: local.run === true || local.start === true,
+        });
       },
     );
 
@@ -301,6 +311,13 @@ export const runCli = async (options: RunCliOptions): Promise<number> => {
     .description('show captured runtime process output')
     .action(async (runtime: string, _local: unknown, command: Command) => {
       await runLogs(contextFor(command), runtime);
+    });
+
+  shared(program.command('command'))
+    .argument('<model>', 'logical model id')
+    .description('print the command lrd would run to start a model, without running it')
+    .action(async (model: string, _local: unknown, command: Command) => {
+      await runCommand(contextFor(command), model);
     });
 
   try {

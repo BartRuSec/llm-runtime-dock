@@ -20,6 +20,7 @@ lrd models
 lrd runtimes
 lrd switch <model>
 lrd logs <runtime>
+lrd command <model>
 ```
 
 Global options, accepted by every command:
@@ -183,7 +184,7 @@ lrd probe mtplx                                        # one runtime, or every r
 lrd probe mtplx --port=8001                            # one target, explicit port
 lrd probe mtplx --url=http://127.0.0.1:8000 --save     # ...and write it to the config
 lrd probe --interactive                                # ask what to probe, then offer to save
-lrd probe lm-studio --start                            # start it if it is down, then probe again
+lrd probe mtplx --run                                  # start it with no model if it is down, then probe again
 ```
 
 The argument names a declared runtime, or an adapter — in which case every
@@ -202,7 +203,7 @@ Options:
 --port <port>        override the port for a single probe target
 --api-key-env <VAR>  credential for runtimes that require one ([§22](07-discovery.md#runtime-discovery))
 --interactive        ask per runtime what to probe, then offer to save
---start              bring up a backend the probe found down, then probe again ([§22](07-discovery.md#runtime-discovery))
+--run                start a backend the probe found down, without loading a model, then probe again (`--start` is an alias) ([§22](07-discovery.md#runtime-discovery))
 --save               refresh this runtime's entries from what was found ([§22](07-discovery.md#runtime-discovery))
 --dry-run            with --save: print the resulting configuration and any
                      name conflicts, write nothing
@@ -331,6 +332,23 @@ Make a logical model id resident, through `POST /switch` ([§14](06-gateway-api.
 #### `logs`
 
 Show or follow runtime process logs where available.
+
+#### `command`
+
+`lrd command <model>` prints the exact command(s) `lrd` would run to start a
+model — binary, argv, `cwd`, and the environment the gateway adds — and runs none
+of them. It reads the configuration and asks the adapter's optional
+`launchPlan`; it does not contact a gateway or a runtime, so it works with
+nothing running. Each command step is printed as a paste-ready POSIX line
+(`env` assignments first, arguments quoted); a `note` step names something that
+is not a command, such as a model loaded over HTTP. With `--json` the output is
+`{ model, adapter, steps }`.
+
+`env` lists only what the gateway sets (`env:`, `env_file:` and adapter
+variables), never the inherited process environment. Values of names containing
+`key`, `token`, `secret`, `passw` or `cred`, and of the configured `api_key_env`, are
+printed as `***`. An unknown model, or an adapter without `launchPlan`, is a
+`CONFIG_INVALID` error.
 
 #### Shared code
 

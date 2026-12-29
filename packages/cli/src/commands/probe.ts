@@ -198,12 +198,19 @@ const startAndReprobe = async (
   context.err(`${context.theme.label('starting:')} ${subject.runtimeId} (${adapter.id})`);
   const started = await adapter.startServer({ host, port });
 
-  return probeAdapter(adapter, {
-    runtimeId: subject.runtimeId,
-    url: started.url,
-    apiKey: resolveProbeKey(context, subject, options, answers),
-    logger: context.logger,
-  });
+  // The probe started this server only to ask it, so it is also the one that
+  // puts it away, whether or not the question was answered.
+  try {
+    return await probeAdapter(adapter, {
+      runtimeId: subject.runtimeId,
+      url: started.url,
+      apiKey: resolveProbeKey(context, subject, options, answers),
+      logger: context.logger,
+    });
+  } finally {
+    await started.stop();
+    context.err(`${context.theme.label('stopped:')} ${subject.runtimeId} (${adapter.id})`);
+  }
 };
 
 /**

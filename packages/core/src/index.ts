@@ -12,6 +12,7 @@ export * from './errors.js';
 export * from './fs-utils.js';
 export * from './http/client.js';
 export * from './logging.js';
+export * from './process/env.js';
 export * from './process/executor.js';
 export * from './proxy.js';
 export * from './registry.js';

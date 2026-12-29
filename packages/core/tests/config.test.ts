@@ -1,3 +1,5 @@
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createAdapterRegistry, parseConfig } from '../src/index.js';
 import type { CliError } from '../src/index.js';
@@ -574,5 +576,48 @@ describe('server.auth', () => {
 
   it('requires api_key_env or api_key_file, like a runtime auth block', () => {
     expectCliError(() => load(`server:\n  auth: {}\n${STUB}`), 'CONFIG_INVALID');
+  });
+
+  describe('runtime env', () => {
+    const withRuntime = (extra: string) => `
+runtimes:
+  stub:
+    adapter: stub
+    port: 8000
+${extra}
+models:
+  quality: { runtime: stub, backend_model: m }
+`;
+
+    it('carries inline env and resolves env_file against the config directory', () => {
+      const config = parseConfig(
+        registry(),
+        withRuntime('    env: { HF_TOKEN: abc }\n    env_file: [secrets/a.env, /abs/b.env]'),
+        testLocation(join(tmpdir(), 'cfg', 'config.yaml')),
+      );
+      const instance = config.models.get('quality')!;
+      expect(instance.env).toEqual({ HF_TOKEN: 'abc' });
+      expect(instance.envFiles).toEqual([
+        resolve(tmpdir(), 'cfg', 'secrets', 'a.env'),
+        resolve('/abs/b.env'),
+      ]);
+    });
+
+    it('accepts env_file as one string and defaults to nothing', () => {
+      const one = parseConfig(registry(), withRuntime('    env_file: x.env'), testLocation());
+      expect(one.models.get('quality')!.envFiles).toHaveLength(1);
+      const none = parseConfig(registry(), withRuntime(''), testLocation());
+      expect(none.models.get('quality')!.env).toEqual({});
+      expect(none.models.get('quality')!.envFiles).toEqual([]);
+    });
+
+    it('rejects an invalid variable name and an empty env_file list', () => {
+      expectCliError(() => load(withRuntime('    env: { "BAD-NAME": x }')), 'CONFIG_INVALID');
+      expectCliError(() => load(withRuntime('    env_file: []')), 'CONFIG_INVALID');
+    });
+
+    it('still rejects an unknown key', () => {
+      expectCliError(() => load(withRuntime('    environment: { A: b }')), 'CONFIG_INVALID');
+    });
   });
 });

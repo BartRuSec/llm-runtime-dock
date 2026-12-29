@@ -73,7 +73,9 @@ adapter knowledge exactly as CLI flags are:
 | `servedModelId`       | [§13](05-configuration.md#model-resolution) — the id the upstream answers to is not the configured reference |
 | `declaredLimits`      | [§23](08-agents.md#agent-integrations) — context/output limits for an agent’s model list                     |
 | `requiredExecutables` | [§27](10-cli.md#cli) — `doctor` reporting a missing binary before a switch fails on it                       |
+| `requiredPaths`       | [§27](10-cli.md#cli) — `doctor` reporting a missing model directory (optional)                               |
 | `logs`                | [§27](10-cli.md#cli) — `lrd logs`                                                                            |
+| `launchPlan`          | [§27](10-cli.md#cli) — `lrd command`: the commands `start` would spawn, built from the same helper           |
 
 In practice it grew rather than shrank, because five operations elsewhere in this
 document have no other home:
@@ -84,7 +86,9 @@ document have no other home:
 | `servedModelId`       | [§13](05-configuration.md#model-resolution) — the id the upstream answers to, which is not the configured reference |
 | `declaredLimits`      | [§23](08-agents.md#agent-integrations) — context/output limits for an agent's model list                            |
 | `requiredExecutables` | [§27](10-cli.md#cli) — `doctor` reporting a missing binary before a switch fails on it                              |
+| `requiredPaths`       | [§27](10-cli.md#cli) — `doctor` reporting a missing model directory (optional)                                      |
 | `logs`                | [§27](10-cli.md#cli) — `lrd logs`                                                                                   |
+| `launchPlan`          | [§27](10-cli.md#cli) — `lrd command`: the commands `start` would spawn, built from the same helper                  |
 
 Each is adapter knowledge, exactly like the CLI flags, so none of them could live
 in core.
@@ -365,88 +369,153 @@ Official adapter: `@llm-runtime-dock/adapter-mlx-serve`.
 
 Upstream: [mlx-serve](https://mlxserve.com) · [source](https://github.com/ddalcu/mlx-serve).
 
-Model release: `unload_model` ([§8](03-lifecycle.md#lifecycle)).
+Model release: `stop_server` ([§8](03-lifecycle.md#lifecycle)).
 
-mlx-serve is a native inference server for Apple Silicon that speaks the OpenAI, Anthropic and Ollama wire protocols on one port (`11234` by default). One server process discovers every model under its model directory and loads them on demand by name, evicting the least recently used past `--max-resident-models` (three by default).
+mlx-serve is a native inference server for Apple Silicon that speaks the OpenAI, Anthropic and Ollama wire protocols on one port (`11234` by default). Run headless it discovers every model under its model directory and loads them on demand over HTTP — but the model-specific flags (`--drafter`, `--no-vision`, …) bind to the model given at startup, so a headless server cannot apply them.
 
-Two consequences shape this adapter:
-
-1. Its CLI has no `stop` and no daemon-style `start`: the flags alone run the server in the foreground. Residency is exposed through `POST /v1/load-model` and `POST /v1/unload-model`, so HTTP is the lifecycle mechanism ([§10](03-lifecycle.md#process--cli-lifecycle)).
-2. It loads models **by itself** when a request names one that is not resident. The gateway must therefore drive residency explicitly rather than let a proxied request decide it.
+The adapter therefore works like MTPLX: **one server process per model**, started as `mlx-serve --serve --model <dir>`, and freed by stopping that process. Its CLI has no `stop` command, so only a process the gateway spawned can be stopped ([§10](03-lifecycle.md#process--cli-lifecycle)).
 
 #### Lifecycle
 
 ```text
 probe:     GET  /health                       (no auth required, says only "ok")
-spawn:     mlx-serve --serve --host <host> --port <port> [server options]
-acquire:   POST /v1/load-model    {"model": "<backend_model>"}
-release:   POST /v1/unload-model  {"model": "<backend_model>"}
+spawn:     mlx-serve --serve --model <backend_model> --host <host> --port <port> [options] [extra_args]
+acquire:   attach if a healthy server serves this model, else spawn
+release:   stop the spawned process
 residency: GET  /v1/models        (data[].state: ready | unloaded | remote)
 ```
 
-If a healthy server already answers on the configured endpoint, attach to it and never spawn a second one.
+mlx-serve cannot report where its models live, so the gateway works the location out itself and always passes `--model` a full path: `backend_model` as is when it is absolute (or starts with `~`), otherwise `backend_model` under `model_dir`, which defaults to `.mlx-serve/models` in the user's home directory (computed per platform, so it also holds on Windows). `Veedy/Muse-Glimmer-1.5-30B-MLX-8bit` therefore runs `<home>/.mlx-serve/models/Veedy/Muse-Glimmer-1.5-30B-MLX-8bit`. `lrd doctor` reports an error when that path does not exist. Only `--model` is rewritten: a `--drafter` in `extra_args` is passed as written, and a relative one is resolved by mlx-serve against the directory `lrd` was started from, so give it a full path.
 
-`POST /v1/load-model` blocks until loading completes, so it is the readiness primitive. The gateway never sends `"default": true`: that would re-point requests that omit `model` at this entry. It answers `404` for an unknown model, which is a discovery error rather than a load failure; `unload-model` is idempotent, and its `404` is a benign no-op during release.
+If a healthy server already answers on the configured endpoint, attach to it and never spawn a second one — a second server would duplicate model memory and fight the first one's memory guard.
 
-The gateway never stops an mlx-serve server as part of a switch. Unloading is enough, and the server is normally the user's. A server the gateway spawned is stopped on shutdown.
+`omlx start` / `omlx stop` / `omlx restart` drive the macOS application's background server, which takes its host and port from oMLX's own settings rather than from arguments. Prefer `omlx serve` when spawning, because it accepts `--host` and `--port` and the gateway must own its endpoint.
+
+The gateway never stops an oMLX server as part of a switch. Unloading is enough, and the server is normally the user's.
+
+#### Loading is the readiness primitive
+
+`POST /v1/models/{id}/load` blocks until loading completes. Use it instead of polling: when it returns, the model is resident.
+
+It answers `404` for an unknown model — a discovery error, distinct from a load failure — and `unload` answers `400` when the model was not loaded, which is a benign no-op during release.
+
+#### Enforcing one resident model
+
+Because oMLX auto-loads on request and evicts by LRU, it can hold several models. That would break the invariant of [§8](03-lifecycle.md#lifecycle) quietly, so before marking ready the adapter must:
+
+1. load the target explicitly;
+2. read `GET /v1/models/status`, whose per-model array is `models` (`data` is the discovery endpoint's key, and reading it here finds nothing);
+3. confirm the target has `loaded: true`;
+4. confirm nothing else is resident beyond `keepLoaded`, unloading any stray;
+5. only then report `ready`.
+
+Step 4 is the one place `keep_resident` reaches into this adapter. `loaded_count == 1` was the original rule and is still what happens when nothing is kept; with a kept entry on the same server the rule is that the resident set is a subset of the target plus `keepLoaded`. The same comparison is made twice on purpose — once in `acquire`, once in `verifyIdentity` — because oMLX can load a model on its own between the two.
+
+A model marked `pinned` in that response cannot be evicted. If a pinned model occupies the slot, fail with `RUNTIME_MODEL_PINNED` and say which model and how to unpin it. Never proceed leaving a model resident by accident. A pinned model that is _in_ `keepLoaded` is not an accident — oMLX's own pin and the configuration agree — so it passes. `doctor` reports pinned models as a warning before they cause a failed switch, and skips the entry's own model when it is kept.
+
+#### Options
+
+In attach mode there are no per-entry options. `backend_model` is the model id oMLX discovered — the name of its directory under the model directory — and everything else about how that model runs lives in oMLX's own configuration.
+
+Spawn-mode options are server-scoped, not per-model ([§12](05-configuration.md#configuration)):
+
+| option                    | flag                                            |
+| ------------------------- | ----------------------------------------------- |
+| `model_dir`               | `--model-dir`                                   |
+| `memory_guard`            | `--memory-guard {off,safe,balanced,aggressive}` |
+| `max_concurrent_requests` | `--max-concurrent-requests`                     |
+
+Entries sharing an endpoint must agree on them, and they are ignored when attaching.
+
+Reserved ([§12](05-configuration.md#configuration)): `--host`, `--port`, `--api-key`.
+
+#### Auth
+
+oMLX accepts a Bearer token or an `x-api-key` header, and serves openly when no key is configured. `/health` never requires one.
+
+Its key lives in oMLX's own settings file. The gateway must not read that file ([§10](03-lifecycle.md#process--cli-lifecycle)). Supply the credential through the declared runtime's `auth` block ([§12](05-configuration.md#configuration)) instead.
+
+#### Out of scope
+
+Surfaces: OpenAI and Anthropic. oMLX serves `/v1/messages` and `/v1/messages/count_tokens`, which the gateway proxies ([§14](06-gateway-api.md#gateway-api)).
+
+It also serves `/v1/embeddings`, `/v1/rerank`, `/v1/audio/*`, `/v1/responses` and MCP integration. Those stay out of scope ([§30](01-overview.md#non-goals)) — the gateway proxies chat completions and messages, nothing more.
+
+---
+
+## mlx-serve Adapter
+
+Official adapter: `@llm-runtime-dock/adapter-mlx-serve`.
+
+Upstream: [mlx-serve](https://mlxserve.com) · [source](https://github.com/ddalcu/mlx-serve).
+
+Model release: `stop_server` ([§8](03-lifecycle.md#lifecycle)).
+
+mlx-serve is a native inference server for Apple Silicon that speaks the OpenAI, Anthropic and Ollama wire protocols on one port (`11234` by default). Run headless it discovers every model under its model directory and loads them on demand over HTTP — but the model-specific flags (`--drafter`, `--no-vision`, …) bind to the model given at startup, so a headless server cannot apply them.
+
+The adapter therefore works like MTPLX: **one server process per model**, started as `mlx-serve --serve --model <dir>`, and freed by stopping that process. Its CLI has no `stop` command, so only a process the gateway spawned can be stopped ([§10](03-lifecycle.md#process--cli-lifecycle)).
+
+#### Lifecycle
+
+```text
+probe:     GET  /health                       (no auth required, says only "ok")
+spawn:     mlx-serve --serve --model <backend_model> --host <host> --port <port> [options] [extra_args]
+acquire:   attach if a healthy server serves this model, else spawn
+release:   stop the spawned process
+residency: GET  /v1/models        (data[].state: ready | unloaded | remote)
+```
+
+`<dir>` is the full path described above: `backend_model` under `model_dir` (default `<home>/.mlx-serve/models`), or `backend_model` itself when absolute.
+
+If a healthy server already answers on the configured endpoint:
+
+- it serves this model (exactly one resident model, and it is this one) → **attach**;
+- it serves something else and the gateway spawned it → stop it and start the right one;
+- it serves something else and the gateway did **not** spawn it → `RUNTIME_START_FAILED` naming the port. mlx-serve has no stop command, and killing a process by pid or name is not portable, so the user stops it. This is the one `stop_server` runtime where an attached server is not stopped ([§8](03-lifecycle.md#lifecycle)); for the same reason `release` of an attached server fails with `RUNTIME_STOP_FAILED`.
+
+A server the gateway spawned is stopped on shutdown; one it attached to is left running.
 
 #### Identity
 
 `/health` answers `{"status":"ok"}` whoever is listening, so it cannot say whose server it is. Ownership comes from `GET /v1/models`: a row with `owned_by: "mlx-serve"`, or the top-level `machine` object. A server that answers `/health` but fails that check is reported as `foreign_server`.
 
-The same endpoint is the residency check. A row is resident when its `state` is `ready`; `unloaded` rows are on disk and loadable, and `remote` rows belong to a LAN peer and hold no memory here. mlx-serve also lists image, audio, video and 3D models; discovery reports those as unusable because they have no `chat` capability.
-
-#### Enforcing one resident model
-
-Because mlx-serve loads on request and keeps up to three models, it can hold several. Before marking ready the adapter must:
-
-1. load the target explicitly;
-2. read `GET /v1/models`;
-3. confirm the target is `ready`;
-4. confirm nothing else is resident beyond `keepLoaded`, unloading any stray;
-5. only then report `ready`.
-
-The same comparison is made twice on purpose — once in `acquire`, once in `verifyIdentity` — because mlx-serve can load a model on its own between the two.
+The same endpoint is the residency check. A row is resident when its `state` is `ready`; `unloaded` rows are on disk and loadable, and `remote` rows belong to a LAN peer and hold no memory here. `verifyIdentity` requires exactly one resident row. For a server the gateway started it is trusted to be the requested model, and the id it reported is what requests are rewritten to; for any other server the id must name `backend_model`. mlx-serve also lists image, audio, video and 3D models; discovery reports those as unusable because they have no `chat` capability.
 
 #### Options
 
-`backend_model` is the id `GET /v1/models` reports, `org/name` for a downloaded model. Everything else about how a model runs lives in mlx-serve's own configuration.
-
-Spawn-mode options are server-scoped, not per-model ([§12](05-configuration.md#configuration)):
+`backend_model` is the model's directory under the model directory, `org/name` for a downloaded model. Options are per entry, because each entry is its own server:
 
 | option                | flag                                |
 | --------------------- | ----------------------------------- |
-| `model_dir`           | `--model-dir`                       |
 | `ctx_size`            | `--ctx-size`                        |
 | `kv_quant`            | `--kv-quant {off,4,8}`              |
 | `max_concurrent`      | `--max-concurrent`                  |
 | `max_resident_models` | `--max-resident-models`             |
 | `max_resident_mem`    | `--max-resident-mem` (`48GB`, `MB`) |
 
-Entries sharing an endpoint must agree on them, and they are ignored when attaching.
+`model_dir` is the one runtime-level option (`runtimes:` block). It is not a flag: it is the folder `backend_model` is resolved against, and the default is `<home>/.mlx-serve/models`. Anything else mlx-serve takes goes in `extra_args` and applies to this entry's model, for example `--drafter <dir>` or `--no-vision`.
 
 #### Context window and output limit
 
-Two per-entry options are **declared only**. `context_window` and `max_tokens` are what `lrd apply` writes into a coding agent's configuration as the model's limits, and neither reaches the server's command line, because mlx-serve has no per-model flag for either:
+Two per-entry options are **declared only**. `context_window` and `max_tokens` are what `lrd apply` writes into a coding agent's configuration as the model's limits, and neither reaches the server's command line:
 
 ```yaml
 runtimes:
   mlx-serve:
     adapter: mlx-serve
-    options:
-      ctx_size: 147456 # the server's real cap, for every model on it
 models:
   coder:
     runtime: mlx-serve
     backend_model: org/coder
     options:
+      ctx_size: 147456 # the server's real cap for this model
       context_window: 147456 # announced to agents; keep it at or below ctx_size
       max_tokens: 32768 # announced to agents; mlx-serve applies the request's own max_tokens
 ```
 
 Without `ctx_size` the server sizes the context itself, from GPU memory and the model's maximum. `max_tokens` has no server-side cap at all: the request decides.
 
-Reserved ([§12](05-configuration.md#configuration)): `--host`, `--port`, `--api-key`, `--model`, `--serve`, `--prompt`, `--dist*`, `--lan-*`. `--model` would pin one model at startup, and the distributed and LAN flags add models the gateway cannot account for.
+Reserved ([§12](05-configuration.md#configuration)): `--host`, `--port`, `--api-key`, `--model`, `--serve`, `--prompt`, `--dist*`, `--lan-*`. The gateway derives `--model` from `backend_model`, and the distributed and LAN flags add models it cannot account for.
 
 #### Auth
 
@@ -456,7 +525,7 @@ Reserved ([§12](05-configuration.md#configuration)): `--host`, `--port`, `--api
 
 Surfaces: OpenAI and Anthropic. mlx-serve serves `/v1/messages`, which the gateway proxies ([§14](06-gateway-api.md#gateway-api)).
 
-The Ollama API, `/v1/responses`, embeddings, and the image, audio, video and 3D endpoints stay out of scope ([§30](01-overview.md#non-goals)). `probe --start` is not offered, since there is no daemon-style start command.
+The Ollama API, `/v1/responses`, embeddings, and the image, audio, video and 3D endpoints stay out of scope ([§30](01-overview.md#non-goals)). `probe --run` starts a headless `mlx-serve --serve` detached, with no `--model`; it loads models on demand, so nothing is resident. That start is for discovery only.
 
 ---
 
@@ -481,8 +550,8 @@ residency: GET  /api/ps
 discovery: GET  /api/tags
 ```
 
-`ollama serve` is foreground, so `lrd probe --start` is intentionally not
-available. A healthy endpoint is attached rather than spawning a second server.
+`ollama serve` is foreground, so `lrd probe --run` starts it detached
+(`ProcessExecutor.detach`) and leaves it running. A healthy endpoint is attached rather than spawning a second server.
 The model load call is blocking and is therefore the readiness primitive.
 
 Unlike the other adapters, `probe` asks over HTTP first and only consults the
@@ -574,6 +643,8 @@ runtimes:
       startup_timeout_ms: 120000
       shutdown_timeout_ms: 15000
 
+    # The runtime-level `env` / `env_file` ([§12](05-configuration.md#runtime-environment))
+    # apply to custom too; `process.env` above is layered on top and wins.
     health:
       url: http://127.0.0.1:8000/health
       timeout_ms: 5000

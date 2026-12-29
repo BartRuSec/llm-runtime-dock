@@ -1,4 +1,11 @@
-import type { DockConfig, GatewayStatus, ModelUsage, UsageSnapshot } from '@llm-runtime-dock/core';
+import type {
+  DockConfig,
+  GatewayStatus,
+  LaunchStep,
+  ModelUsage,
+  RuntimeInstance,
+  UsageSnapshot,
+} from '@llm-runtime-dock/core';
 import { cliError } from '@llm-runtime-dock/core';
 import type { CliContext } from '../context.js';
 import { fetchStatus, fetchUsage, requestSwitch } from '../gateway-client.js';
@@ -251,6 +258,101 @@ export const runLogs = async (context: CliContext, runtimeId: string): Promise<v
     return;
   }
   for (const line of lines) context.out(line);
+};
+
+/** Env names whose value is a credential, whatever the config calls them. */
+const SECRET_NAME = /key|token|secret|passw|cred/i;
+
+const MASK = '***';
+
+const maskEnv = (
+  env: Readonly<Record<string, string>> | undefined,
+  instance: RuntimeInstance,
+): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(env ?? {}).map(([name, value]) => [
+      name,
+      SECRET_NAME.test(name) || name === instance.auth?.apiKeyEnv ? MASK : value,
+    ]),
+  );
+
+/** One POSIX-shell word. Printed only; nothing here is ever executed by a shell. */
+const shellWord = (word: string): string =>
+  /^[A-Za-z0-9_./:=@%+,-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`;
+
+const shellLine = (step: Extract<LaunchStep, { kind: 'command' }>): string => {
+  const env = Object.entries(step.env ?? {}).map(([k, v]) => `${k}=${shellWord(v)}`);
+  const run = [...env, step.command, ...step.args].map((w, i) =>
+    i < env.length ? w : shellWord(w),
+  );
+  const line = run.join(' ');
+  return step.cwd ? `cd ${shellWord(step.cwd)} && ${line}` : line;
+};
+
+/**
+ * `lrd command <model>` — the exact commands `lrd` would run to start a model.
+ *
+ * A dry run in the strict sense: it reads the config and asks the adapter for
+ * its plan, and spawns nothing and contacts no gateway or runtime. `env` shows
+ * only what the gateway adds to the inherited environment, with credential
+ * values masked.
+ */
+export const runCommand = async (context: CliContext, modelId: string): Promise<void> => {
+  const config = context.loadConfig();
+  const instance = config.models.get(modelId);
+  if (!instance) {
+    throw cliError('CONFIG_INVALID', `unknown model id "${modelId}"`, {
+      details: { model: modelId, known: [...config.models.keys()] },
+      hint: `configured model ids: ${[...config.models.keys()].join(', ') || '(none)'}`,
+    });
+  }
+  const adapter = context.adapters.get(instance.adapterId);
+  if (!adapter.launchPlan) {
+    throw cliError('CONFIG_INVALID', `adapter "${adapter.id}" cannot describe its launch command`, {
+      details: { model: modelId, adapter: adapter.id },
+      hint: 'this adapter does not implement launchPlan',
+    });
+  }
+  const steps: LaunchStep[] = adapter
+    .launchPlan(instance)
+    .map((step) =>
+      step.kind === 'command' ? { ...step, env: maskEnv(step.env, instance) } : step,
+    );
+
+  if (context.options.json) {
+    context.json({ model: modelId, adapter: adapter.id, steps });
+    return;
+  }
+  const theme = context.theme;
+  context.out(
+    keyValue('model', modelId, labelWidth(['model', 'adapter']), {
+      label: theme.label,
+      value: theme.id,
+    }),
+  );
+  context.out(
+    keyValue('adapter', adapter.id, labelWidth(['model', 'adapter']), { label: theme.label }),
+  );
+  const labels = ['step', 'run', 'cwd', 'shell', 'note'];
+  const width = labelWidth(labels);
+  steps.forEach((step, index) => {
+    context.out('');
+    if (step.kind === 'note') {
+      context.out(keyValue('step', `${index + 1}. note`, width, { label: theme.label }));
+      context.out(keyValue('note', step.text, width, { label: theme.label }));
+      return;
+    }
+    context.out(keyValue('step', `${index + 1}. ${step.purpose}`, width, { label: theme.label }));
+    context.out(keyValue('run', shellLine(step), width, { label: theme.label }));
+    if (step.cwd) {
+      context.out(keyValue('cwd', step.cwd, width, { label: theme.label, value: theme.path }));
+    }
+    if (step.shell) {
+      context.out(
+        keyValue('shell', 'true (argv is run through a shell)', width, { label: theme.label }),
+      );
+    }
+  });
 };
 
 const tryLoadConfig = (context: CliContext): ReturnType<CliContext['loadConfig']> | null => {

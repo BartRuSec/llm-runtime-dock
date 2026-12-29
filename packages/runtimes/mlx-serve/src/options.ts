@@ -1,17 +1,21 @@
 import * as z from 'zod';
 import type { OptionSpec, OptionValidationContext, ReservedArg } from '@llm-runtime-dock/core';
-import { cliError, expandHome } from '@llm-runtime-dock/core';
+import { cliError } from '@llm-runtime-dock/core';
 
 /**
  * mlx-serve options.
  *
- * One mlx-serve server holds every model, so the flags cannot differ per entry:
- * they are server-scoped and only take effect when the gateway spawns the
- * server. Which model runs is `backend_model`, loaded by id over HTTP. The two
- * exceptions, `context_window` and `max_tokens`, are per-entry and declared only.
+ * One server runs one model (`--serve --model <dir>`), so every flag is per-entry
+ * and binds to that model. The one exception is `model_dir`, a runtime-level
+ * option that never reaches the command line: it is the folder `backend_model` is
+ * resolved against to form `--model`. `context_window` and `max_tokens` are
+ * declared only.
  */
 export const MLX_SERVE_OPTION_SPECS: Record<string, OptionSpec> = {
-  model_dir: { flag: '--model-dir', description: 'folder of models to serve' },
+  model_dir: {
+    flag: '--model-dir',
+    description: 'folder `backend_model` is resolved against (default <home>/.mlx-serve/models)',
+  },
   ctx_size: { flag: '--ctx-size', description: 'maximum context length' },
   kv_quant: { flag: '--kv-quant', description: 'off | 4 | 8' },
   max_concurrent: { flag: '--max-concurrent' },
@@ -31,14 +35,7 @@ export const MLX_SERVE_OPTION_SPECS: Record<string, OptionSpec> = {
   },
 };
 
-export const MLX_SERVE_SERVER_SCOPED_OPTION_KEYS = [
-  'model_dir',
-  'ctx_size',
-  'kv_quant',
-  'max_concurrent',
-  'max_resident_models',
-  'max_resident_mem',
-] as const;
+export const MLX_SERVE_SERVER_SCOPED_OPTION_KEYS = ['model_dir'] as const;
 
 export const MLX_SERVE_RESERVED_ARGS: ReservedArg[] = [
   {
@@ -62,7 +59,8 @@ export const MLX_SERVE_RESERVED_ARGS: ReservedArg[] = [
   {
     flags: ['--model'],
     optionKeys: ['model'],
-    reason: 'the gateway loads the model over HTTP, so the server must not pin one at startup',
+    reason:
+      'the gateway starts one server per model and derives the directory from `backend_model`',
     insteadUse: "the entry's `backend_model:` field",
   },
   {
@@ -119,10 +117,9 @@ export const validateMlxServeOptions = (
   return result.data;
 };
 
-/** Render server-scoped options as documented `mlx-serve --serve` flags. */
+/** Render per-entry options as documented `mlx-serve --serve` flags; `model_dir` is not one. */
 export const renderMlxServeArgs = (options: MlxServeOptions): string[] => {
   const args: string[] = [];
-  if (options.model_dir) args.push('--model-dir', expandHome(options.model_dir));
   if (options.ctx_size !== undefined) args.push('--ctx-size', String(options.ctx_size));
   if (options.kv_quant) args.push('--kv-quant', options.kv_quant);
   if (options.max_concurrent !== undefined) {

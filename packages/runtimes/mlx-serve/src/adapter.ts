@@ -1,3 +1,5 @@
+import { homedir } from 'node:os';
+import { basename, isAbsolute, join } from 'node:path';
 import type {
   AcquireOptions,
   AcquireResult,
@@ -6,13 +8,15 @@ import type {
   Endpoint,
   HealthStatus,
   IdentityCheck,
+  LaunchStep,
   Logger,
   ManagedProcess,
   ModelInfo,
   OptionValidationContext,
   ProbeQuestion,
   ProbeResult,
-  ResidencyContext,
+  ProbeStartResult,
+  ProbeStartTarget,
   ProbeTarget,
   ProcessExecutor,
   RuntimeAdapter,
@@ -22,6 +26,7 @@ import type {
 import {
   createProcessExecutor,
   executableAvailable,
+  expandHome,
   gatewayError,
   httpJson,
   joinUrl,
@@ -30,6 +35,8 @@ import {
   resolveAuthValue,
   suggestKeyForServedId,
   waitUntilHealthy,
+  waitUntilUnreachable,
+  runtimeEnv,
 } from '@llm-runtime-dock/core';
 import type { MlxServeOptions } from './options.js';
 import {
@@ -43,11 +50,11 @@ import {
 /**
  * mlx-serve adapter (https://github.com/ddalcu/mlx-serve).
  *
- * One server holds every model it has discovered, loads them on demand by id and
- * evicts the least recently used past `--max-resident-models` (3 by default). It
- * has no `stop` command and no daemon-style `start`, so the HTTP endpoints
- * `/v1/load-model` and `/v1/unload-model` are the lifecycle mechanism, and the
- * gateway confirms exactly one model is resident before reporting ready.
+ * One server process per model, as with MTPLX: `mlx-serve --serve --model <dir>`
+ * binds every model-specific flag (`--drafter`, `--no-vision`, ...) to the model
+ * given at startup, which a headless server that loads models over HTTP cannot
+ * do. Freeing the slot therefore means stopping the server. mlx-serve has no
+ * `stop` command, so only a process this adapter spawned can be stopped.
  */
 
 export interface MlxServeAdapterOptions {
@@ -63,7 +70,7 @@ export interface MlxServeAdapterOptions {
   readonly executor?: ProcessExecutor;
   readonly logger?: Logger;
   readonly startupTimeoutMs?: number;
-  readonly loadTimeoutMs?: number;
+  readonly shutdownTimeoutMs?: number;
 }
 
 /**
@@ -85,6 +92,8 @@ interface ModelsResponse {
 }
 
 const DEFAULT_PORT = 11234;
+/** Where `mlx-serve pull` puts models, and where `--serve` looks without `--model-dir`. */
+const defaultModelDir = (): string => join(homedir(), '.mlx-serve', 'models');
 
 /**
  * mlx-serve exposes `serveArgs` beyond the core contract: the spawn argv, which
@@ -98,19 +107,21 @@ export interface MlxServeAdapter extends RuntimeAdapter {
 
 export const createMlxServeAdapter = (options: MlxServeAdapterOptions = {}): MlxServeAdapter => {
   const id = 'mlx-serve';
-  const modelRelease = 'unload_model' as const;
+  const modelRelease = 'stop_server' as const;
   const defaultProbeTarget = `http://127.0.0.1:${DEFAULT_PORT}`;
   const optionSpecs = MLX_SERVE_OPTION_SPECS;
   const reservedArgs = MLX_SERVE_RESERVED_ARGS;
   const serverScopedOptionKeys = MLX_SERVE_SERVER_SCOPED_OPTION_KEYS;
-  /** Servers this adapter spawned, keyed by `host:port`, since entries share one. */
+  /** Servers this adapter spawned, keyed by `host:port`. */
   const spawned = new Map<string, ManagedProcess>();
+  /** The id each running server reported for its model, keyed like `spawned`. */
+  const servedIds = new Map<string, string>();
   const binary = options.binary ?? process.env.LRD_MLX_SERVE_BIN ?? 'mlx-serve';
   const binaryArgs = options.binaryArgs ?? [];
   const logger = options.logger ?? nullLogger;
   const executor = options.executor ?? createProcessExecutor(logger);
   const startupTimeoutMs = options.startupTimeoutMs ?? 180_000;
-  const loadTimeoutMs = options.loadTimeoutMs ?? 300_000;
+  const shutdownTimeoutMs = options.shutdownTimeoutMs ?? 15_000;
 
   const probeQuestions: readonly ProbeQuestion[] = [
     { key: 'host', label: 'host', type: 'string', default: '127.0.0.1' },
@@ -119,6 +130,12 @@ export const createMlxServeAdapter = (options: MlxServeAdapterOptions = {}): Mlx
       key: 'api_key_env',
       label: 'environment variable holding the API key (blank for none)',
       type: 'string',
+    },
+    {
+      key: 'start',
+      label: 'start the mlx-serve server if it is not running?',
+      type: 'confirm',
+      default: false,
     },
   ];
 
@@ -186,47 +203,133 @@ export const createMlxServeAdapter = (options: MlxServeAdapterOptions = {}): Mlx
           suggestedId: suggestKeyForServedId(row.id),
           contextLength: row.context_length ?? undefined,
           // The server also lists image, audio, video and 3D models, which the
-          // gateway cannot route chat requests to.
-          ...(row.capabilities?.includes('chat')
-            ? {}
-            : { unusable: 'not a chat model (no chat capability)' }),
+          // gateway cannot route chat requests to. Only a list that omits `chat`
+          // says so: an unloaded row carries no `capabilities` at all, and
+          // reading that absence as "not a chat model" hid every such model.
+          ...(Array.isArray(row.capabilities) && !row.capabilities.includes('chat')
+            ? { unusable: 'not a chat model (no chat capability)' }
+            : {}),
         })),
     };
   };
 
+  /**
+   * Bring the server up for `lrd probe --run` without loading a model (§22).
+   *
+   * `--serve` over the model directory loads models on demand by name, so nothing is resident at start.
+   * The command is foreground, so it is detached and left running: the probe
+   * has to be able to return while the server stays up.
+   */
+  const startServer = async (target: ProbeStartTarget): Promise<ProbeStartResult> => {
+    const port = target.port ?? DEFAULT_PORT;
+    const url = `http://${target.host}:${port}`;
+    const started = await executor.detach({
+      command: binary,
+      args: [...binaryArgs, ...['--serve', '--host', target.host, '--port', String(port)]],
+      env: {},
+    });
+    try {
+      await waitUntilHealthy(joinUrl(url, 'health'), {
+        timeoutMs: target.timeoutMs ?? startupTimeoutMs,
+      });
+    } catch (error) {
+      // Never leave a server behind that the caller will not hear about.
+      await started.stop(5_000);
+      throw error;
+    }
+    return { url, stop: () => started.stop() };
+  };
+
+  /**
+   * Attach to a healthy server that already serves this model, or spawn one.
+   *
+   * A healthy server serving something else holds the resident slot. mlx-serve
+   * has no stop command and a process is not stopped by pid or name (neither is
+   * portable), so only one this adapter spawned is replaced; a foreign one is
+   * refused with the port named, rather than quietly serving the wrong model.
+   */
   const acquire = async (
     runtime: RuntimeInstance,
     options: AcquireOptions = {},
   ): Promise<AcquireResult> => {
     const timeoutMs = options.timeoutMs ?? startupTimeoutMs;
     const health = await probeHealth(healthUrl(runtime), { timeoutMs: 3_000 });
-    let ownership: AcquireResult['ownership'];
 
-    if (health.state === 'unreachable') {
-      await start(runtime, { ...options, timeoutMs });
-      ownership = 'spawned';
-    } else {
-      // A second server would duplicate model memory, so never spawn alongside a
-      // healthy one.
-      ownership = 'attached';
+    if (health.state !== 'unreachable') {
       await waitUntilHealthy(healthUrl(runtime), { timeoutMs, signal: options.signal });
+      const identity = await verifyIdentity(runtime);
+      if (identity.ok) {
+        logger.info('attached to a running mlx-serve server', {
+          event: 'runtime.attached',
+          runtime: runtime.id,
+          adapter: id,
+          model: runtime.backendModel,
+        });
+        return { ownership: 'attached' };
+      }
+      if (!ownsServer(runtime)) {
+        throw gatewayError(
+          'RUNTIME_START_FAILED',
+          `a server the gateway did not start is answering on :${port(runtime)} and does not serve "${runtime.backendModel}"`,
+          {
+            details: {
+              runtime: runtime.id,
+              adapter: id,
+              port: port(runtime),
+              serves: [...identity.served],
+            },
+            hint: `mlx-serve has no stop command, so stop the process listening on port ${port(runtime)} yourself, then retry`,
+          },
+        );
+      }
+      await stop(runtime, { ...options, timeoutMs });
     }
 
-    await loadModel(runtime);
-    await enforceSingleResident(runtime, options.keepLoaded ?? []);
-    return { ownership };
+    await start(runtime, { ...options, timeoutMs });
+    return { ownership: 'spawned' };
   };
 
-  /** Unloading is enough; the server is normally the user's and stays up. */
-  const release = async (runtime: RuntimeInstance): Promise<void> => {
-    await unloadModel(runtime, runtime.backendModel);
+  /** For a single-model server, freeing the slot is stopping the process. */
+  const release = async (runtime: RuntimeInstance, options: WaitOptions = {}): Promise<void> => {
+    if (!ownsServer(runtime)) {
+      const health = await probeHealth(healthUrl(runtime), { timeoutMs: 3_000 });
+      if (health.state !== 'unreachable') {
+        throw gatewayError(
+          'RUNTIME_STOP_FAILED',
+          `the mlx-serve on :${port(runtime)} was not started by the gateway and has no stop command; the resident slot cannot be freed`,
+          {
+            details: { runtime: runtime.id, adapter: id, port: port(runtime) },
+            hint: `stop the process listening on port ${port(runtime)} yourself`,
+          },
+        );
+      }
+    }
+    await stop(runtime, options);
   };
+
+  /** Whether a live process this adapter spawned holds the endpoint. */
+  const ownsServer = (runtime: RuntimeInstance): boolean => {
+    const managed = spawned.get(endpointKey(runtime));
+    return managed !== undefined && !managed.hasExited();
+  };
+
+  /** The one spawn `start` performs; `launchPlan` previews it with no inherited env. */
+  const launchCommand = (runtime: RuntimeInstance, base: NodeJS.ProcessEnv = process.env) => ({
+    command: binary,
+    args: [...binaryArgs, ...serveArgs(runtime)],
+    env: runtimeEnv(runtime, base),
+  });
+
+  const launchPlan = (runtime: RuntimeInstance): LaunchStep[] => [
+    {
+      kind: 'command',
+      purpose: 'serve (skipped if a healthy server already serves this model)',
+      ...launchCommand(runtime, {}),
+    },
+  ];
 
   const start = async (runtime: RuntimeInstance, options: WaitOptions = {}): Promise<void> => {
-    const managed = executor.spawn({
-      command: binary,
-      args: [...binaryArgs, ...serveArgs(runtime)],
-    });
+    const managed = executor.spawn(launchCommand(runtime));
     spawned.set(endpointKey(runtime), managed);
 
     const ready = waitUntilHealthy(healthUrl(runtime), {
@@ -253,20 +356,35 @@ export const createMlxServeAdapter = (options: MlxServeAdapterOptions = {}): Mlx
           details: {
             runtime: runtime.id,
             adapter: id,
+            model: modelPath(runtime),
             detail: managed.logs().slice(-20).join('\n').slice(0, 500),
           },
+          hint: `the model is expected at ${modelPath(runtime)}; set options.model_dir on the runtime if it lives elsewhere`,
         },
       );
     }
   };
 
-  /** Only used on gateway shutdown for a server the gateway itself spawned. */
-  const stop = async (runtime: RuntimeInstance): Promise<void> => {
+  /** Stops the process this adapter spawned; a server it did not start is left alone. */
+  const stop = async (runtime: RuntimeInstance, options: WaitOptions = {}): Promise<void> => {
     const key = endpointKey(runtime);
     const managed = spawned.get(key);
     if (!managed) return;
-    await managed.stop({ timeoutMs: 15_000 });
+    if (!managed.hasExited()) {
+      await managed.stop({ timeoutMs: options.timeoutMs ?? shutdownTimeoutMs });
+    }
     spawned.delete(key);
+    servedIds.delete(key);
+    const gone = await waitUntilUnreachable(healthUrl(runtime), {
+      timeoutMs: options.timeoutMs ?? shutdownTimeoutMs,
+    });
+    if (!gone) {
+      throw gatewayError(
+        'RUNTIME_STOP_FAILED',
+        `mlx-serve on :${port(runtime)} is still answering after stop; the resident slot cannot be freed`,
+        { details: { runtime: runtime.id, adapter: id, port: port(runtime) } },
+      );
+    }
   };
 
   const health = async (runtime: RuntimeInstance): Promise<HealthStatus> => {
@@ -290,28 +408,50 @@ export const createMlxServeAdapter = (options: MlxServeAdapterOptions = {}): Mlx
   };
 
   /**
-   * Identity and residency in one answer: mlx-serve loads on request, so "the
-   * right model is loaded" is not enough — anything the gateway did not ask for
-   * is a second resident model. `keepLoaded` names the entries another config
-   * entry keeps resident on purpose, which are expected rather than stray.
+   * One process serves one model, so "the right model is resident" is "exactly one
+   * model is resident and it is this one". Which id the server reports for a model
+   * given by `--model <dir>` is its own business, so a server this adapter started
+   * with that directory is trusted for it, and the id it answered to is recorded.
    */
-  const verifyIdentity = async (
-    runtime: RuntimeInstance,
-    options: ResidencyContext = {},
-  ): Promise<IdentityCheck> => {
-    const allowed = new Set([runtime.backendModel, ...(options.keepLoaded ?? [])]);
-    const resident = residentIds(await modelRows(runtime));
-    const ok =
-      resident.includes(runtime.backendModel) && resident.every((entry) => allowed.has(entry));
-    return {
-      ok,
-      served: resident,
-      detail: ok ? undefined : `resident=${resident.join(',')}`,
-    };
+  const verifyIdentity = async (runtime: RuntimeInstance): Promise<IdentityCheck> => {
+    let resident: string[];
+    try {
+      resident = residentIds(await modelRows(runtime));
+    } catch (error) {
+      return { ok: false, served: [], detail: (error as Error).message };
+    }
+    if (resident.length !== 1) {
+      return {
+        ok: false,
+        served: resident,
+        detail:
+          resident.length === 0
+            ? 'the server is running but has no model loaded'
+            : `expected one resident model, found ${resident.length}`,
+      };
+    }
+    const served = resident[0] as string;
+    if (!namesModel(runtime, served) && !ownsServer(runtime)) {
+      return { ok: false, served: resident, detail: `resident=${served}` };
+    }
+    servedIds.set(endpointKey(runtime), served);
+    return { ok: true, served: resident };
   };
 
+  /** Does a served id name this entry's model: its id, its folder name or its path? */
+  const namesModel = (runtime: RuntimeInstance, served: string): boolean => {
+    const wanted = runtime.backendModel;
+    return (
+      served === wanted ||
+      served === basename(wanted) ||
+      served === modelPath(runtime) ||
+      wanted.endsWith(`/${served}`)
+    );
+  };
+
+  /** What the upstream answers to: what it reported, else the configured reference. */
   const servedModelId = (runtime: RuntimeInstance): string => {
-    return runtime.backendModel;
+    return servedIds.get(endpointKey(runtime)) ?? runtime.backendModel;
   };
 
   const capabilities = async (_runtime: RuntimeInstance): Promise<Capabilities> => {
@@ -336,14 +476,42 @@ export const createMlxServeAdapter = (options: MlxServeAdapterOptions = {}): Mlx
     return [binary];
   };
 
+  /** `doctor` reports a missing model before a switch fails on it. */
+  const requiredPaths = (runtime: RuntimeInstance): string[] => [modelPath(runtime)];
+
   const logs = (runtime: RuntimeInstance): string[] => {
     return spawned.get(endpointKey(runtime))?.logs() ?? [];
   };
 
-  /** The spawn argv. Server-scoped options only take effect here. */
+  /**
+   * The folder `backend_model` is resolved against: `model_dir`, else mlx-serve's
+   * own default. mlx-serve cannot report where its models live, so the default is
+   * computed from the home directory (portably) rather than asked for.
+   */
+  const modelDir = (runtime: RuntimeInstance): string => {
+    const configured = (runtime.options as MlxServeOptions).model_dir;
+    return configured ? expandHome(configured) : defaultModelDir();
+  };
+
+  /** What `--model` is given: the configured name, with a leading `~` expanded. */
+  const modelArg = (runtime: RuntimeInstance): string => {
+    return runtime.backendModel.startsWith('~')
+      ? expandHome(runtime.backendModel)
+      : runtime.backendModel;
+  };
+
+  /** Where that name lands on disk, for matching the id the server reports. */
+  const modelPath = (runtime: RuntimeInstance): string => {
+    const arg = modelArg(runtime);
+    return isAbsolute(arg) ? arg : join(modelDir(runtime), arg);
+  };
+
+  /** The spawn argv; built from configuration only. */
   const serveArgs = (runtime: RuntimeInstance): string[] => {
     return [
       '--serve',
+      '--model',
+      modelPath(runtime),
       '--host',
       runtime.host,
       '--port',
@@ -351,108 +519,6 @@ export const createMlxServeAdapter = (options: MlxServeAdapterOptions = {}): Mlx
       ...renderMlxServeArgs(runtime.options as MlxServeOptions),
       ...runtime.extraArgs,
     ];
-  };
-
-  /**
-   * `POST /v1/load-model` blocks until loading completes, so it is the readiness
-   * primitive rather than something to poll around. `default: true` is never
-   * sent: it would re-point requests that omit `model` at this entry.
-   */
-  const loadModel = async (runtime: RuntimeInstance): Promise<void> => {
-    const response = await httpJson<unknown>(joinUrl(origin(runtime), 'v1/load-model'), {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', ...authHeaders(runtime) },
-      body: JSON.stringify({ model: runtime.backendModel }),
-      timeoutMs: loadTimeoutMs,
-    });
-    if (response.status === 404) {
-      // A discovery error, distinct from a load failure.
-      throw gatewayError(
-        'RUNTIME_MODEL_MISMATCH',
-        `mlx-serve does not know a model called "${runtime.backendModel}"`,
-        {
-          details: { runtime: runtime.id, adapter: id, model: runtime.backendModel },
-          hint: 'run `lrd probe mlx-serve` to see what the server actually serves',
-        },
-      );
-    }
-    if (response.status === 401 || response.status === 403) {
-      throw gatewayError(
-        'UPSTREAM_UNAUTHORIZED',
-        `mlx-serve rejected the load request (${response.status})`,
-        {
-          details: { runtime: runtime.id, adapter: id },
-          hint: "supply the credential through the entry's auth block",
-        },
-      );
-    }
-    if (!response.ok) {
-      throw gatewayError(
-        'RUNTIME_START_FAILED',
-        `mlx-serve failed to load "${runtime.backendModel}" (HTTP ${response.status})`,
-        { details: { runtime: runtime.id, adapter: id, detail: response.text.slice(0, 300) } },
-      );
-    }
-  };
-
-  /** Idempotent upstream: an unknown or already-unloaded model is a benign no-op. */
-  const unloadModel = async (runtime: RuntimeInstance, modelId: string): Promise<void> => {
-    const response = await httpJson<unknown>(joinUrl(origin(runtime), 'v1/unload-model'), {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', ...authHeaders(runtime) },
-      body: JSON.stringify({ model: modelId }),
-      timeoutMs: 60_000,
-    });
-    if (response.ok || response.status === 404) return;
-    throw gatewayError(
-      'RUNTIME_UNLOAD_FAILED',
-      `mlx-serve failed to unload "${modelId}" (HTTP ${response.status})`,
-      {
-        details: { runtime: runtime.id, adapter: id, detail: response.text.slice(0, 300) },
-      },
-    );
-  };
-
-  /**
-   * Because mlx-serve auto-loads on request and keeps up to three models, it can
-   * hold several. That would break the one-resident-model rule quietly, so
-   * residency is confirmed explicitly: the target loaded, nothing else resident,
-   * strays unloaded. `keepLoaded` widens "nothing else" to the models another
-   * entry keeps resident on this same server.
-   */
-  const enforceSingleResident = async (
-    runtime: RuntimeInstance,
-    keepLoaded: readonly string[],
-  ): Promise<void> => {
-    const allowed = new Set([runtime.backendModel, ...keepLoaded]);
-    const strays = residentIds(await modelRows(runtime)).filter((entry) => !allowed.has(entry));
-
-    for (const stray of strays) {
-      logger.warn('unloading a stray mlx-serve model to keep one resident', {
-        event: 'slot.enforce_single',
-        adapter: id,
-        runtime: runtime.id,
-        stray,
-      });
-      await unloadModel(runtime, stray);
-    }
-
-    const resident = residentIds(await modelRows(runtime));
-    if (!resident.includes(runtime.backendModel)) {
-      throw gatewayError(
-        'RUNTIME_MODEL_MISMATCH',
-        `mlx-serve reports "${runtime.backendModel}" as not loaded after an explicit load`,
-        { details: { runtime: runtime.id, adapter: id, served: resident } },
-      );
-    }
-    const unexpected = resident.filter((entry) => !allowed.has(entry));
-    if (unexpected.length > 0) {
-      throw gatewayError(
-        'RUNTIME_UNLOAD_FAILED',
-        `mlx-serve still has ${unexpected.length} unexpected model(s) resident; refusing to report ready`,
-        { details: { runtime: runtime.id, adapter: id, served: resident } },
-      );
-    }
   };
 
   /** A `remote` row lives on a LAN peer, so it holds no memory here. */
@@ -503,6 +569,7 @@ export const createMlxServeAdapter = (options: MlxServeAdapterOptions = {}): Mlx
   return {
     id,
     modelRelease,
+    stopsSpawnedServerOnShutdown: true,
     defaultProbeTarget,
     probeQuestions,
     optionSpecs,
@@ -510,6 +577,7 @@ export const createMlxServeAdapter = (options: MlxServeAdapterOptions = {}): Mlx
     serverScopedOptionKeys,
     validateOptions,
     probe,
+    startServer,
     acquire,
     release,
     start,
@@ -524,6 +592,8 @@ export const createMlxServeAdapter = (options: MlxServeAdapterOptions = {}): Mlx
     declaredLimits,
     requiredExecutables,
     logs,
+    launchPlan,
+    requiredPaths,
     serveArgs,
   };
 };

@@ -7,6 +7,7 @@ import type {
   ModelRelease,
   ProbeQuestion,
   ProbeResult,
+  LaunchStep,
   ProbeStartResult,
   ProbeStartTarget,
   ProbeTarget,
@@ -62,6 +63,17 @@ export interface RuntimeAdapter {
   readonly modelRelease: ModelRelease;
 
   /**
+   * On gateway shutdown, call `stop` for the runtimes of this adapter.
+   *
+   * An `unload_model` release leaves the server running, which is right for one
+   * somebody else started and wrong for one the gateway spawned: nothing is left
+   * to stop it once the gateway is gone. Set only where `stop` ends *only* a
+   * server this adapter spawned and is a no-op on an attached one. LM Studio
+   * leaves it unset: its server is shared and `stop` refuses on purpose.
+   */
+  readonly stopsSpawnedServerOnShutdown?: boolean;
+
+  /**
    * Where this runtime listens when nobody says otherwise (§22).
    *
    * `null` means the adapter has no default worth guessing — a user-defined
@@ -103,12 +115,11 @@ export interface RuntimeAdapter {
 
   /**
    * Bring this runtime's server up from a probe, and report where it landed
-   * (§22). Optional: `lrd probe --start` refuses, naming why, where it is absent.
+   * (§22). Optional: `lrd probe --run` refuses, naming why, where it is absent.
    *
-   * Present only where the runtime has a *daemon-style* CLI command — one that
-   * returns while the server keeps running. `ProcessExecutor.spawn` is
-   * `detached: false`, so a server this process spawned would die with `lrd
-   * probe`; an adapter whose only start path is a foreground `serve` omits this.
+   * Where the only start path is a foreground `serve`, use `executor.detach`:
+   * `ProcessExecutor.spawn` is `detached: false`, so a server spawned that way
+   * would die with `lrd probe`. The start must load no model.
    *
    * It is not `start(runtime)`: that takes a `RuntimeInstance` carrying a
    * `backend_model`, which a probe by definition has not got.
@@ -176,6 +187,21 @@ export interface RuntimeAdapter {
    * adapter knowledge, exactly like the flags they take.
    */
   requiredExecutables?(runtime: RuntimeInstance): string[];
+
+  /**
+   * Files or folders this entry needs on disk (a model directory), so `doctor`
+   * can report a missing one before a switch fails on it. Checked by `doctor`
+   * only, never at config load: the config must load on a machine without them.
+   */
+  requiredPaths?(runtime: RuntimeInstance): string[];
+
+  /**
+   * What starting this entry would run, without running it (`lrd command`).
+   *
+   * Build it from the same helper `start` spawns with, so the preview cannot
+   * drift. Pure: no spawn, no network.
+   */
+  launchPlan?(runtime: RuntimeInstance): LaunchStep[];
 
   /** Recent process output for `lrd logs`, where the adapter spawned anything. */
   logs?(runtime: RuntimeInstance): string[];

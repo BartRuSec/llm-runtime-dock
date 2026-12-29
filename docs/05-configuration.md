@@ -124,22 +124,53 @@ A declared runtime:
 | `auth`                                                | optional upstream credential. A credential is a property of the server, not of a model                                              |
 | `surfaces`                                            | which API surfaces this server serves. `adapter: custom` only                                                                       |
 | `process` / `health` / `model_discovery` / `endpoint` | the custom adapter's declarative blocks ([§11](04-adapters.md#custom-adapter))                                                      |
+| `env`                                                 | environment variables for the process the gateway launches for this runtime (below). Names must match `[A-Za-z_][A-Za-z0-9_]*`      |
+| `env_file`                                            | a dotenv file, or a list of them, read when the process starts (below)                                                              |
 | `discovery`                                           | whether `lrd probe` may look at this runtime ([§22](07-discovery.md#runtime-discovery)); defaults to `true`                         |
 
 A model:
 
-| field             | meaning                                                                                                                                           |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| key               | logical model id; what the client sends and what `/v1/models` returns                                                                             |
-| `runtime`         | the declared runtime that serves it. Naming one that is not declared fails with `CONFIG_INVALID` — there is no implicit fallback to an adapter id |
-| `backend_model`   | the model reference the runtime itself understands                                                                                                |
-| `name` (optional) | the name written into agent configurations (opencode, codex, claude); when unset it falls back to `backend_model`                                 |
-| `options`         | **model-scoped** launch options, validated by that adapter's schema. A server-scoped key here is rejected                                         |
-| `extra_args`      | raw argv escape hatch for options the adapter does not name                                                                                       |
-| `keep_resident`   | never unload this entry on a switch ([§8](03-lifecycle.md#lifecycle)); defaults to `false`                                                        |
-| `disabled`        | keep this entry recorded and never serve it (below); defaults to `false`                                                                          |
+| field                 | meaning                                                                                                                                           |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| key                   | logical model id; what the client sends and what `/v1/models` returns                                                                             |
+| `runtime`             | the declared runtime that serves it. Naming one that is not declared fails with `CONFIG_INVALID` — there is no implicit fallback to an adapter id |
+| `backend_model`       | the model reference the runtime itself understands                                                                                                |
+| `name` (optional)     | the name written into agent configurations (opencode, codex, claude); when unset it falls back to `backend_model`                                 |
+| `options`             | **model-scoped** launch options, validated by that adapter's schema. A server-scoped key here is rejected                                         |
+| `extra_args`          | raw argv escape hatch for options the adapter does not name                                                                                       |
+| `keep_resident`       | never unload this entry on a switch ([§8](03-lifecycle.md#lifecycle)); defaults to `false`                                                        |
+| `max_active_requests` | gateway-side cap on concurrent requests to this entry; the rest wait in FIFO order ([§8](03-lifecycle.md#lifecycle)). Unset means no limit        |
+| `disabled`            | keep this entry recorded and never serve it (below); defaults to `false`                                                                          |
 
 Quote `on`/`off`/`yes`/`no` option values. Some YAML parsers read them as booleans, and these runtimes expect the literal strings. Config validation should reject a boolean where an adapter declares an enum, rather than coercing it.
+
+#### Runtime environment
+
+`env` and `env_file` give the launched backend its environment — an API key or
+`HF_HOME`, say — without exporting it into the shell that runs `lrd serve`:
+
+```yaml
+runtimes:
+  mtplx:
+    adapter: mtplx
+    env: { HF_HOME: /data/hf }
+    env_file: [~/.secrets/mtplx.env, local.env]
+```
+
+Later wins: `process.env`, then each `env_file` in order, then `env`, then any
+variable the adapter reserves (Ollama's `OLLAMA_HOST`). For `adapter: custom`,
+the `process.env` block of the entry is applied last, so it overrides `env`.
+
+An `env_file` is dotenv text: `KEY=VALUE`, an optional `export `, `#` comments,
+and `'..'` or `".."` quoting. `~` expands to the home directory; a relative path
+is read from the directory of the config file, not the working directory. The
+file is read when the process **starts**, not when the config loads, so a secret
+never sits in the loaded configuration and a missing file fails only the start
+that needs it, with `RUNTIME_ENV_INVALID` naming the path.
+
+Values are never logged. An error names the file and line (and the key), never
+the line's content. `lrd apply`, `status` and `--json` do not print `env`. It does
+not change which server an entry resolves to.
 
 #### Two backends, two ports
 
@@ -158,6 +189,12 @@ that backend's configuration, and record the new value here. `port:` tells the
 gateway where to look and what to pass on a launch command; it does not
 reconfigure a server somebody else started. `examples/config.yaml` puts MTPLX on
 `8001` for exactly this reason.
+
+#### Limiting concurrent requests
+
+`max_active_requests: N` caps how many requests the gateway lets through to one entry at once. It must be a positive integer; unset (the default) means no limit. Requests over the cap wait inside the gateway, in arrival order, and are released as earlier ones finish — a streaming request counts until its stream has ended. A client that disconnects while waiting simply leaves the queue.
+
+This is the gateway's own limit and is separate from any backend flag, such as MTPLX's `--max-active-requests`: that one is the runtime's, is passed through `extra_args`, is not validated here, and does not exist for every runtime. The limit is per entry, so two entries on one server each have their own.
 
 #### Keeping one model resident
 

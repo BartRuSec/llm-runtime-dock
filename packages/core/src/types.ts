@@ -45,6 +45,10 @@ export interface RuntimeInstance {
    * under the model's own. Core treats this as opaque.
    */
   readonly options: unknown;
+  /** Inline `env:` of the declared runtime. Secrets: never log or print. */
+  readonly env: Readonly<Record<string, string>>;
+  /** `env_file:` paths, absolute. Read lazily by `runtimeEnv` at process start. */
+  readonly envFiles: readonly string[];
   /** Raw argv escape hatch, already checked against the adapter's reserved list. */
   readonly extraArgs: readonly string[];
   /**
@@ -56,6 +60,11 @@ export interface RuntimeInstance {
    * answers at a time.
    */
   readonly keepResident: boolean;
+  /**
+   * Gateway-side cap on concurrent leases for this entry; `undefined` means no
+   * limit. Over it, the scheduler's pump holds the next waiter (FIFO).
+   */
+  readonly maxActiveRequests: number | undefined;
   /**
    * This entry is configuration only: it is never served (§12).
    *
@@ -164,9 +173,34 @@ export interface ProbeStartTarget {
   readonly timeoutMs?: number;
 }
 
+/**
+ * One step of what an adapter would run to bring an entry up, for `lrd command`.
+ *
+ * A `command` step is something the gateway would execute; `env` holds only what
+ * the gateway adds (config `env`/`env_file` and adapter variables), never the
+ * inherited process environment. A `note` is a step that is not a command at
+ * all — a model loaded over HTTP, say — stated rather than guessed at.
+ */
+export type LaunchStep =
+  | {
+      readonly kind: 'command';
+      readonly purpose: string;
+      readonly command: string;
+      readonly args: readonly string[];
+      readonly env?: Readonly<Record<string, string>>;
+      readonly cwd?: string;
+      readonly shell?: boolean;
+    }
+  | { readonly kind: 'note'; readonly text: string };
+
 export interface ProbeStartResult {
   /** The endpoint the server actually came up on, read back from the runtime. */
   readonly url: string;
+  /**
+   * Shut down what `startServer` started. `lrd probe --run` calls it once the
+   * probe is done, so asking a backend what it serves leaves nothing running.
+   */
+  readonly stop: () => Promise<void>;
 }
 
 export interface DiscoveredModel {

@@ -58,6 +58,10 @@ runtimes:
     # so a probe would keep offering to add every other installed model here.
     # `lrd probe` skips it entirely; `lrd probe mtplx-resident` still works.
     discovery: false
+    # Environment for the launched process. `env` wins over `env_file`; the file
+    # is read at start (`~` expands, a relative path is read from this file's directory).
+    # env: { HF_HOME: ~/hf }
+    # env_file: ~/.secrets/mtplx.env
 
   # ------------------------------------------------------------ LM Studio ---
   # `lms server start` runs one shared server; `lms load --identifier` adds a

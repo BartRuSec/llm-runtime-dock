@@ -212,6 +212,10 @@ const healthFlavor = () => {
       startup: { backend: { backend_id: 'fake_backend' } },
     };
   }
+  // `mtplx serve --jit`: no model resident, so none of the mode fields exist.
+  if (env.FAKE_HEALTH_FLAVOR === 'mtplx-jit') {
+    return { ok: true, model: null, jit: { enabled: true, loaded_model: null } };
+  }
   return {};
 };
 

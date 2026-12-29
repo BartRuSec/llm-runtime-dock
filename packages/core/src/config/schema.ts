@@ -83,6 +83,18 @@ export const runtimeEntrySchema = z
      * serving — the gateway starts, stops and proxies to it as before.
      */
     discovery: z.boolean().optional(),
+    /**
+     * Environment for the processes the gateway launches for this runtime. Values
+     * are secrets more often than not, so they never reach a log or an error.
+     */
+    env: z
+      .record(
+        z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, 'must be a valid environment variable name'),
+        z.string(),
+      )
+      .optional(),
+    /** dotenv file(s) read when the process starts, not when the config loads. */
+    env_file: z.union([z.string().min(1), z.array(z.string().min(1)).nonempty()]).optional(),
   })
   .strict();
 
@@ -104,6 +116,14 @@ export const modelEntrySchema = z
      * renders no flag at all.
      */
     keep_resident: z.boolean().optional(),
+    /**
+     * Gateway-side cap on concurrent requests to this entry. Over it, requests
+     * wait in FIFO order inside the scheduler; unset means no limit.
+     *
+     * Independent of any backend flag (MTPLX `--max-active-requests`): that one
+     * is the runtime's own and is not validated here.
+     */
+    max_active_requests: z.number().int().positive().optional(),
     /**
      * Recorded, never served (§12, §13): omitted from `/v1/models`, refused by
      * resolution, and never written into a coding agent's configuration.

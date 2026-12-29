@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import type { DockConfig, RuntimeInstance, Surface } from '@llm-runtime-dock/core';
 import {
   configuredRoles,
@@ -325,6 +326,17 @@ const checkExecutables = async (context: CliContext, config: DockConfig): Promis
         message: available
           ? `models.${id}: executable "${command}" found`
           : `models.${id}: executable "${command}" not found on PATH (only needed if the gateway has to spawn the server)`,
+      });
+    }
+    for (const path of new Set(adapter.requiredPaths?.(instance) ?? [])) {
+      const present = existsSync(path);
+      findings.push({
+        // An error: unlike a binary, no ownership case makes a missing model
+        // directory harmless.
+        level: present ? 'ok' : 'error',
+        message: present
+          ? `models.${id}: path ${path} found`
+          : `models.${id}: path ${path} not found`,
       });
     }
   }

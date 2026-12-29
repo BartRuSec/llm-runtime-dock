@@ -79,6 +79,8 @@ A kept entry is never released by a switch. Neither is the rotating occupant whe
 
 So `keep_resident` buys **memory residency, not concurrency**. The models sit in memory together; they still take turns answering, because the GPU they share cannot be split without both of them getting slower.
 
+**`max_active_requests` is a limit on leases, not on residency.** When an entry sets it and that many leases are already held, the pump keeps the next waiter — after the model is ready, before the lease is granted — until a lease is released. Because the pump is FIFO, that waiter blocks everything behind it, so order is strictly arrival order. A waiting request still counts in `queueDepth` and keeps the gateway from being idle; if its client aborts it is rejected at once, and shutdown rejects it like any other queued request.
+
 Which entries can be kept is decided at config load ([§12](05-configuration.md#configuration)), not at switch time. A `stop_server` runtime serves one model per server, so a kept entry there must own its runtime outright — an entry sharing that server could only be started by stopping it, which is exactly what the flag forbids. The check names the conflict and tells the user to declare a second runtime on its own port.
 
 The `models:` entry itself is one key:
@@ -112,10 +114,10 @@ How the slot is freed depends on the runtime, so each adapter declares `modelRel
 | adapter   | `modelRelease` | freeing the slot                                                 |
 | --------- | -------------- | ---------------------------------------------------------------- |
 | omlx      | `unload_model` | `POST /v1/models/{id}/unload` — server keeps running             |
-| mlx-serve | `unload_model` | `POST /v1/unload-model {model}` — server keeps running           |
 | ollama    | `unload_model` | `POST /api/generate {keep_alive: 0}` — server keeps running      |
 | lm-studio | `unload_model` | `lms unload <identifier>` — server keeps running                 |
 | mtplx     | `stop_server`  | `mtplx stop --port <port>` — single-model server, no other lever |
+| mlx-serve | `stop_server`  | stop the process the gateway spawned — no stop command exists    |
 | custom    | `stop_server`  | the configured stop command                                      |
 
 For `unload_model` adapters the server survives, so other clients are unaffected. Such a server can hold a kept entry alongside the rotating one, which is why the adapter is told what to leave alone: `acquire` and `verifyIdentity` both take a `keepLoaded` list, and an adapter that enforces residency by unloading strays would otherwise undo the flag through the very mechanism meant to police it ([§7](04-adapters.md#runtime-adapter-interface)).
@@ -127,6 +129,8 @@ releasing foreign mtplx server on :8000 to free the resident slot
 ```
 
 The one-resident invariant outranks leaving a foreign single-model server alone. This is deliberate: without it the gateway cannot guarantee the memory state it exists to manage.
+
+mlx-serve is the one exception: it has no stop command, and killing a process by pid or name is not portable, so a foreign mlx-serve server is not stopped. Acquiring another model on its port fails with `RUNTIME_START_FAILED` and a hint to stop it ([mlx-serve adapter](04-adapters.md#mlx-serve-adapter)).
 
 A `keep_resident` entry is the exception, and only where it owns its runtime: its server is never stopped by a switch, because nothing else has any reason to stop it.
 
