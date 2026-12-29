@@ -576,6 +576,7 @@ export const createOllamaAdapter = (options: OllamaAdapterOptions = {}): OllamaA
   return {
     id,
     modelRelease,
+    stopsSpawnedServerOnShutdown: true,
     defaultProbeTarget,
     probeQuestions,
     optionSpecs: OLLAMA_OPTION_SPECS,

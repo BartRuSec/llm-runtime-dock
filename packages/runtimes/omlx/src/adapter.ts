@@ -614,6 +614,7 @@ export const createOmlxAdapter = (options: OmlxAdapterOptions = {}): OmlxAdapter
   return {
     id,
     modelRelease,
+    stopsSpawnedServerOnShutdown: true,
     defaultProbeTarget,
     probeQuestions,
     optionSpecs,

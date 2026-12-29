@@ -542,6 +542,7 @@ export const createMlxServeAdapter = (options: MlxServeAdapterOptions = {}): Mlx
   return {
     id,
     modelRelease,
+    stopsSpawnedServerOnShutdown: true,
     defaultProbeTarget,
     probeQuestions,
     optionSpecs,

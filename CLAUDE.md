@@ -353,6 +353,14 @@ adds `loadArgs`), so tests keep compiling against the concrete adapter.
   `acquire`/`release`, never `stop`.
 - **A `stop_server` runtime is stopped even when attached, not spawned**, and
   that is logged as "releasing foreign …".
+- **A server the gateway spawned is stopped on shutdown, even for an
+  `unload_model` runtime.** The scheduler only frees memory, so mlx-serve,
+  Ollama and oMLX would otherwise outlive `lrd serve`. `DockService.shutdown`
+  walks the *configured* runtimes, not the loaded set (the idle sweep may have
+  emptied the slot), and calls `stop` where the adapter sets
+  `stopsSpawnedServerOnShutdown`. That flag is only for adapters whose `stop`
+  ends nothing but a server they spawned; a server the gateway attached to is
+  left running. LM Studio leaves it unset.
 - **One `DEFAULT_PORT` per adapter package.** It is read both by
   `defaultProbeTarget` and by the `port ?? default` fallback, and a test in each
   package pins the two together. Splitting them gives a probe that finds a server

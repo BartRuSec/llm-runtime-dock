@@ -9,6 +9,7 @@ import {
   parseConfig,
 } from '@llm-runtime-dock/core';
 import type { DockService } from '@llm-runtime-dock/core';
+import { startFakeRuntime } from '../helpers/fake-runtime.js';
 import { FAKE_MLX_SERVE, fakeLocation, fixtureCli, freePort, tempDir } from '../helpers/env.js';
 
 /**
@@ -52,9 +53,6 @@ models:
 
   afterEach(async () => {
     await service.shutdown().catch(() => {});
-    // Shutdown releases models, not the mlx-serve server it spawned, so the
-    // fixture has to be shut down here or it outlives the run.
-    await fetch(`http://127.0.0.1:${port}/__shutdown`).catch(() => {});
     delete process.env.FAKE_ARGV_FILE;
     delete process.env.FAKE_MODELS;
     dir.cleanup();
@@ -75,6 +73,31 @@ models:
       '--kv-quant',
       '8',
     ]);
+  });
+
+  it('stops the server it spawned when the gateway shuts down', async () => {
+    await service.switchTo('big');
+    expect((await fetch(`http://127.0.0.1:${port}/health`)).ok).toBe(true);
+
+    await service.shutdown();
+
+    await expect(fetch(`http://127.0.0.1:${port}/health`)).rejects.toThrow();
+  });
+
+  it('leaves a server it only attached to running', async () => {
+    const external = await startFakeRuntime({
+      port,
+      multi: true,
+      mlxServe: true,
+      models: ['org/big'],
+    });
+    try {
+      await service.switchTo('big');
+      await service.shutdown();
+      expect((await fetch(`http://127.0.0.1:${port}/health`)).ok).toBe(true);
+    } finally {
+      await external.stop();
+    }
   });
 
   it('leaves exactly one model resident across a switch, on one server', async () => {

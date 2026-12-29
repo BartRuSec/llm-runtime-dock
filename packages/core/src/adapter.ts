@@ -62,6 +62,17 @@ export interface RuntimeAdapter {
   readonly modelRelease: ModelRelease;
 
   /**
+   * On gateway shutdown, call `stop` for the runtimes of this adapter.
+   *
+   * An `unload_model` release leaves the server running, which is right for one
+   * somebody else started and wrong for one the gateway spawned: nothing is left
+   * to stop it once the gateway is gone. Set only where `stop` ends *only* a
+   * server this adapter spawned and is a no-op on an attached one. LM Studio
+   * leaves it unset: its server is shared and `stop` refuses on purpose.
+   */
+  readonly stopsSpawnedServerOnShutdown?: boolean;
+
+  /**
    * Where this runtime listens when nobody says otherwise (§22).
    *
    * `null` means the adapter has no default worth guessing — a user-defined
