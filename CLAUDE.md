@@ -356,7 +356,7 @@ adds `loadArgs`), so tests keep compiling against the concrete adapter.
 - **A server the gateway spawned is stopped on shutdown, even for an
   `unload_model` runtime.** The scheduler only frees memory, so mlx-serve,
   Ollama and oMLX would otherwise outlive `lrd serve`. `DockService.shutdown`
-  walks the *configured* runtimes, not the loaded set (the idle sweep may have
+  walks the _configured_ runtimes, not the loaded set (the idle sweep may have
   emptied the slot), and calls `stop` where the adapter sets
   `stopsSpawnedServerOnShutdown`. That flag is only for adapters whose `stop`
   ends nothing but a server they spawned; a server the gateway attached to is
