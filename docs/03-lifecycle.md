@@ -114,10 +114,10 @@ How the slot is freed depends on the runtime, so each adapter declares `modelRel
 | adapter   | `modelRelease` | freeing the slot                                                 |
 | --------- | -------------- | ---------------------------------------------------------------- |
 | omlx      | `unload_model` | `POST /v1/models/{id}/unload` — server keeps running             |
-| mlx-serve | `unload_model` | `POST /v1/unload-model {model}` — server keeps running           |
 | ollama    | `unload_model` | `POST /api/generate {keep_alive: 0}` — server keeps running      |
 | lm-studio | `unload_model` | `lms unload <identifier>` — server keeps running                 |
 | mtplx     | `stop_server`  | `mtplx stop --port <port>` — single-model server, no other lever |
+| mlx-serve | `stop_server`  | stop the process the gateway spawned — no stop command exists    |
 | custom    | `stop_server`  | the configured stop command                                      |
 
 For `unload_model` adapters the server survives, so other clients are unaffected. Such a server can hold a kept entry alongside the rotating one, which is why the adapter is told what to leave alone: `acquire` and `verifyIdentity` both take a `keepLoaded` list, and an adapter that enforces residency by unloading strays would otherwise undo the flag through the very mechanism meant to police it ([§7](04-adapters.md#runtime-adapter-interface)).
@@ -129,6 +129,8 @@ releasing foreign mtplx server on :8000 to free the resident slot
 ```
 
 The one-resident invariant outranks leaving a foreign single-model server alone. This is deliberate: without it the gateway cannot guarantee the memory state it exists to manage.
+
+mlx-serve is the one exception: it has no stop command, and killing a process by pid or name is not portable, so a foreign mlx-serve server is not stopped. Acquiring another model on its port fails with `RUNTIME_START_FAILED` and a hint to stop it ([mlx-serve adapter](04-adapters.md#mlx-serve-adapter)).
 
 A `keep_resident` entry is the exception, and only where it owns its runtime: its server is never stopped by a switch, because nothing else has any reason to stop it.
 

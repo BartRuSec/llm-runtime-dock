@@ -157,52 +157,63 @@ describe('mlx-serve probe', () => {
 });
 
 describe('mlx-serve residency', () => {
-  it('loads the target and unloads every stray, leaving exactly one resident', async () => {
-    const server = await serving({ 'org/a': 'ready', 'org/b': 'unloaded', 'org/c': 'ready' });
+  it('attaches to a server that already serves the model, touching nothing over HTTP', async () => {
+    const server = await serving({ 'org/b': 'ready', 'org/other': 'unloaded' });
     try {
       const instance = entry(server.port, 'org/b');
-      await adapter.acquire(instance);
-      expect(server.calls).toEqual([
-        '/v1/load-model org/b',
-        '/v1/unload-model org/a',
-        '/v1/unload-model org/c',
-      ]);
-      expect((await adapter.verifyIdentity(instance)).ok).toBe(true);
+      await expect(adapter.acquire(instance)).resolves.toEqual({ ownership: 'attached' });
+      expect(server.calls).toEqual([]);
+      expect(adapter.servedModelId(instance)).toBe('org/b');
     } finally {
       await server.close();
     }
   });
 
-  it('keeps a model another entry holds resident on purpose', async () => {
-    const server = await serving({ 'org/kept': 'ready', 'org/b': 'unloaded' });
+  it('refuses a server it did not start that serves another model', async () => {
+    const server = await serving({ 'org/a': 'ready', 'org/b': 'unloaded' });
     try {
       const instance = entry(server.port, 'org/b');
-      await adapter.acquire(instance, { keepLoaded: ['org/kept'] });
-      expect(server.calls).toEqual(['/v1/load-model org/b']);
-      expect((await adapter.verifyIdentity(instance, { keepLoaded: ['org/kept'] })).ok).toBe(true);
+      await expect(adapter.acquire(instance)).rejects.toMatchObject({
+        code: 'RUNTIME_START_FAILED',
+        hint: expect.stringContaining(String(server.port)),
+      });
+      expect(server.calls).toEqual([]);
       expect((await adapter.verifyIdentity(instance)).ok).toBe(false);
     } finally {
       await server.close();
     }
   });
 
-  it('reports an unknown model as a mismatch, not a load failure', async () => {
+  it('refuses a server with nothing loaded, and one with several models resident', async () => {
+    const empty = await serving({ 'org/b': 'unloaded' });
+    const crowded = await serving({ 'org/a': 'ready', 'org/b': 'ready' });
+    try {
+      expect((await adapter.verifyIdentity(entry(empty.port, 'org/b'))).ok).toBe(false);
+      expect((await adapter.verifyIdentity(entry(crowded.port, 'org/b'))).ok).toBe(false);
+    } finally {
+      await empty.close();
+      await crowded.close();
+    }
+  });
+
+  it('cannot free a slot held by a server it did not start', async () => {
     const server = await serving({ 'org/a': 'ready' });
     try {
-      await expect(adapter.acquire(entry(server.port, 'org/missing'))).rejects.toMatchObject({
-        code: 'RUNTIME_MODEL_MISMATCH',
+      await expect(adapter.release(entry(server.port, 'org/a'))).rejects.toMatchObject({
+        code: 'RUNTIME_STOP_FAILED',
       });
+      expect(server.calls).toEqual([]);
     } finally {
       await server.close();
     }
   });
 
-  it('treats unloading an unknown model as a no-op', async () => {
-    const server = await serving({ 'org/a': 'ready' });
-    try {
-      await expect(adapter.release(entry(server.port, 'org/gone'))).resolves.toBeUndefined();
-    } finally {
-      await server.close();
-    }
+  it('treats release and stop as no-ops once nothing answers', async () => {
+    const server = await serving({});
+    const port = server.port;
+    await server.close();
+    const instance = entry(port, 'org/a');
+    await expect(adapter.release(instance)).resolves.toBeUndefined();
+    await expect(adapter.stop(instance)).resolves.toBeUndefined();
   });
 });

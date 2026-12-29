@@ -5,6 +5,7 @@ import type {
   Endpoint,
   HealthStatus,
   IdentityCheck,
+  LaunchStep,
   Logger,
   ManagedProcess,
   ModelInfo,
@@ -222,16 +223,26 @@ export const createOmlxAdapter = (options: OmlxAdapterOptions = {}): OmlxAdapter
     await unloadModel(runtime, runtime.backendModel);
   };
 
+  /** The one spawn `start` performs; `launchPlan` previews it with no inherited env. */
+  const launchCommand = (runtime: RuntimeInstance, base: NodeJS.ProcessEnv = process.env) => ({
+    command: binary,
+    args: [...binaryArgs, ...serveArgs(runtime)],
+    env: runtimeEnv(runtime, base),
+  });
+
+  const launchPlan = (runtime: RuntimeInstance): LaunchStep[] => [
+    { kind: 'command', purpose: 'serve', ...launchCommand(runtime, {}) },
+    {
+      kind: 'note',
+      text: `the model "${runtime.backendModel}" is then loaded over HTTP by the gateway, not by a command`,
+    },
+  ];
+
   const start = async (runtime: RuntimeInstance, options: WaitOptions = {}): Promise<void> => {
     // `omlx start/stop/restart` drive the macOS app's background server, which
     // takes host/port from oMLX's own settings. `omlx serve` accepts them, and
     // the gateway must own its endpoint.
-    const args = serveArgs(runtime);
-    const managed = executor.spawn({
-      command: binary,
-      args: [...binaryArgs, ...args],
-      env: runtimeEnv(runtime),
-    });
+    const managed = executor.spawn(launchCommand(runtime));
     spawned.set(endpointKey(runtime), managed);
 
     const ready = waitUntilHealthy(healthUrl(runtime), {
@@ -636,6 +647,7 @@ export const createOmlxAdapter = (options: OmlxAdapterOptions = {}): OmlxAdapter
     startServer,
     requiredExecutables,
     logs,
+    launchPlan,
     serveArgs,
   };
 };

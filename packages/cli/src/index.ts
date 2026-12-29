@@ -12,6 +12,7 @@ import { runKeyGenerate } from './commands/key.js';
 import { runProbe } from './commands/probe.js';
 import { runServe } from './commands/serve.js';
 import {
+  runCommand,
   runLogs,
   runModels,
   runRuntimes,
@@ -30,6 +31,7 @@ export { runKeyGenerate } from './commands/key.js';
 export { runProbe } from './commands/probe.js';
 export { runServe } from './commands/serve.js';
 export {
+  runCommand,
   runLogs,
   runModels,
   runRuntimes,
@@ -309,6 +311,13 @@ export const runCli = async (options: RunCliOptions): Promise<number> => {
     .description('show captured runtime process output')
     .action(async (runtime: string, _local: unknown, command: Command) => {
       await runLogs(contextFor(command), runtime);
+    });
+
+  shared(program.command('command'))
+    .argument('<model>', 'logical model id')
+    .description('print the command lrd would run to start a model, without running it')
+    .action(async (model: string, _local: unknown, command: Command) => {
+      await runCommand(contextFor(command), model);
     });
 
   try {

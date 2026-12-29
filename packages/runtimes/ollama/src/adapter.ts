@@ -6,6 +6,7 @@ import type {
   Endpoint,
   HealthStatus,
   IdentityCheck,
+  LaunchStep,
   Logger,
   ManagedProcess,
   ModelInfo,
@@ -388,15 +389,26 @@ export const createOllamaAdapter = (options: OllamaAdapterOptions = {}): OllamaA
     }
   };
 
+  /** The one spawn `start` performs; `launchPlan` previews it with no inherited env. */
+  const launchCommand = (runtime: RuntimeInstance, base: NodeJS.ProcessEnv = process.env) => ({
+    command: binary,
+    args: [...binaryArgs, 'serve'],
+    env: { ...runtimeEnv(runtime, base), ...serveEnv(runtime) },
+  });
+
+  const launchPlan = (runtime: RuntimeInstance): LaunchStep[] => [
+    { kind: 'command', purpose: 'serve', ...launchCommand(runtime, {}) },
+    {
+      kind: 'note',
+      text: `the model "${runtime.backendModel}" is then loaded over HTTP by the gateway, not by a command`,
+    },
+  ];
+
   const start = async (runtime: RuntimeInstance, wait: WaitOptions = {}): Promise<void> => {
     // `ollama serve` takes no flags — every knob is an environment variable —
     // so there is no argv to render and `extra_args` is refused at load time.
     // It is also foreground, which is why `lrd probe --start` is unavailable.
-    const managed = executor.spawn({
-      command: binary,
-      args: [...binaryArgs, 'serve'],
-      env: { ...runtimeEnv(runtime), ...serveEnv(runtime) },
-    });
+    const managed = executor.spawn(launchCommand(runtime));
     spawned.set(endpointKey(runtime), managed);
     const ready = waitUntilHealthy(versionUrl(origin(runtime)), {
       timeoutMs: wait.timeoutMs ?? startupTimeoutMs,
@@ -599,6 +611,7 @@ export const createOllamaAdapter = (options: OllamaAdapterOptions = {}): OllamaA
     declaredLimits,
     requiredExecutables,
     logs,
+    launchPlan,
     serveEnv,
   };
 };

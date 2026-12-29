@@ -20,6 +20,7 @@ lrd models
 lrd runtimes
 lrd switch <model>
 lrd logs <runtime>
+lrd command <model>
 ```
 
 Global options, accepted by every command:
@@ -331,6 +332,23 @@ Make a logical model id resident, through `POST /switch` ([§14](06-gateway-api.
 #### `logs`
 
 Show or follow runtime process logs where available.
+
+#### `command`
+
+`lrd command <model>` prints the exact command(s) `lrd` would run to start a
+model — binary, argv, `cwd`, and the environment the gateway adds — and runs none
+of them. It reads the configuration and asks the adapter's optional
+`launchPlan`; it does not contact a gateway or a runtime, so it works with
+nothing running. Each command step is printed as a paste-ready POSIX line
+(`env` assignments first, arguments quoted); a `note` step names something that
+is not a command, such as a model loaded over HTTP. With `--json` the output is
+`{ model, adapter, steps }`.
+
+`env` lists only what the gateway sets (`env:`, `env_file:` and adapter
+variables), never the inherited process environment. Values of names containing
+`key`, `token`, `secret`, `passw` or `cred`, and of the configured `api_key_env`, are
+printed as `***`. An unknown model, or an adapter without `launchPlan`, is a
+`CONFIG_INVALID` error.
 
 #### Shared code
 

@@ -74,7 +74,7 @@ about your machine comes from one YAML file you can read.
 | [MTPLX](https://mtplx.com)                       | `mtplx`     | stop the server, then restart it                        |
 | [LM Studio](https://lmstudio.ai)                 | `lm-studio` | run `lms unload`; the server stays up                   |
 | [oMLX](https://omlx.ai)                          | `omlx`      | POST an unload; the server stays up                     |
-| [mlx-serve](https://github.com/ddalcu/mlx-serve) | `mlx-serve` | POST an unload; the server stays up                     |
+| [mlx-serve](https://github.com/ddalcu/mlx-serve) | `mlx-serve` | stop the server it started, then restart it             |
 | [Ollama](https://ollama.com)                     | `ollama`    | POST `keep_alive: 0`; the server stays up (OpenAI only) |
 | your own                                         | `custom`    | run the stop command you declare in YAML                |
 
@@ -304,13 +304,13 @@ On the gateway itself:
 
 On a runtime:
 
-| field                        | meaning                                                                                    |
-| ---------------------------- | ------------------------------------------------------------------------------------------ |
-| the key                      | the runtime's name; what a model's `runtime:` points at                                    |
-| `adapter`                    | `mtplx`, `lm-studio`, `omlx`, `mlx-serve`, `ollama` or `custom`                            |
-| `port` (and optional `host`) | where it serves. Omit it to take the adapter's own default                                 |
-| `options`                    | server-scoped options only — oMLX or mlx-serve flags, or Ollama environment-backed options |
-| `auth`                       | optional upstream credential, as `api_key_env` or `api_key_file`                           |
+| field                        | meaning                                                                                                |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------ |
+| the key                      | the runtime's name; what a model's `runtime:` points at                                                |
+| `adapter`                    | `mtplx`, `lm-studio`, `omlx`, `mlx-serve`, `ollama` or `custom`                                        |
+| `port` (and optional `host`) | where it serves. Omit it to take the adapter's own default                                             |
+| `options`                    | server-scoped options only — oMLX flags, mlx-serve's `model_dir`, or Ollama environment-backed options |
+| `auth`                       | optional upstream credential, as `api_key_env` or `api_key_file`                                       |
 
 On a model:
 
@@ -400,10 +400,10 @@ Two things it will not do:
 
 - **it never unloads a `keep_resident` model.** That flag means "for as long as
   the gateway runs", and an idle spell is not the gateway stopping;
-- **it will not stop a server it did not start.** If `lrd` attached to an MTPLX
-  or custom server you launched yourself, stopping it is the only way to free
+- **it will not stop a server it did not start.** If `lrd` attached to an MTPLX,
+  mlx-serve or custom server you launched yourself, stopping it is the only way to free
   that memory — and doing that because `lrd` went quiet is not its call. It says
-  so in the log and leaves it alone. On LM Studio, oMLX, mlx-serve and Ollama the question
+  so in the log and leaves it alone. On LM Studio, oMLX and Ollama the question
   never arises: unloading one model leaves the server, and everyone else on it,
   untouched.
 
@@ -447,9 +447,9 @@ because they share a GPU. So this buys you **no reloading**, not parallelism.
 
 Note the second runtime, on its own port. MTPLX serves one model per server, so
 freeing its memory means stopping the server — which would take the kept model
-with it. A kept model on MTPLX or a custom runtime therefore needs a runtime of
+with it. A kept model on MTPLX, mlx-serve or a custom runtime therefore needs a runtime of
 its own; put another entry on `mtplx-resident` and validation refuses the config
-and tells you why. LM Studio, oMLX, mlx-serve and Ollama hold several models on one server,
+and tells you why. LM Studio, oMLX and Ollama hold several models on one server,
 so there a kept entry can share the runtime with anything. Ollama requires
 `max_loaded_models: 2` or greater when a runtime uses `keep_resident: true`.
 
@@ -581,6 +581,7 @@ lrd models                    configured logical ids
 lrd runtimes                  declared runtimes, their models and state
 lrd switch <model>            make a model resident, through the scheduler
 lrd logs <runtime>            captured runtime process output
+lrd command <model>           print the command lrd would run to start a model (dry run)
 ```
 
 `--config <path>`, `--json` and `--no-color` work on every command;

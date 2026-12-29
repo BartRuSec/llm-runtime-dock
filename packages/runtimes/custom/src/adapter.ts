@@ -4,6 +4,7 @@ import type {
   Endpoint,
   HealthStatus,
   IdentityCheck,
+  LaunchStep,
   Logger,
   ManagedProcess,
   ModelInfo,
@@ -153,17 +154,28 @@ export const createCustomAdapter = (options: CustomAdapterOptions = {}): Runtime
     await stop(runtime, options);
   };
 
-  const start = async (runtime: RuntimeInstance, options: WaitOptions = {}): Promise<void> => {
+  /** The one spawn `start` performs; `launchPlan` previews it with no inherited env. */
+  const launchCommand = (runtime: RuntimeInstance, base: NodeJS.ProcessEnv = process.env) => {
     const entry = entryOf(runtime);
     const start = entry.process.start;
-    // The argv array is passed straight through. See the security note above.
-    const managed = executor.spawn({
+    return {
       command: start.command[0] as string,
       args: start.command.slice(1),
       cwd: entry.process.cwd,
-      env: { ...runtimeEnv(runtime), ...entry.process.env },
+      env: { ...runtimeEnv(runtime, base), ...entry.process.env },
       shell: start.shell === true,
-    });
+    };
+  };
+
+  const launchPlan = (runtime: RuntimeInstance): LaunchStep[] => [
+    { kind: 'command', purpose: 'start', ...launchCommand(runtime, {}) },
+  ];
+
+  const start = async (runtime: RuntimeInstance, options: WaitOptions = {}): Promise<void> => {
+    const entry = entryOf(runtime);
+    // The argv array is passed straight through. See the security note above.
+    const launch = launchCommand(runtime);
+    const managed = executor.spawn(launch);
     spawned.set(runtime.id, managed);
 
     const timeoutMs =
@@ -177,8 +189,8 @@ export const createCustomAdapter = (options: CustomAdapterOptions = {}): Runtime
       throw gatewayError(
         'RUNTIME_START_FAILED',
         spawnError
-          ? `could not run ${start.command[0]}: ${spawnError.message}`
-          : `${start.command[0]} exited during startup (code ${outcome.code ?? 'null'})`,
+          ? `could not run ${launch.command}: ${spawnError.message}`
+          : `${launch.command} exited during startup (code ${outcome.code ?? 'null'})`,
         {
           details: {
             runtime: runtime.id,
@@ -342,5 +354,6 @@ export const createCustomAdapter = (options: CustomAdapterOptions = {}): Runtime
     endpoint,
     requiredExecutables,
     logs,
+    launchPlan,
   };
 };

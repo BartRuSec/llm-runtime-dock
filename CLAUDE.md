@@ -294,8 +294,8 @@ adds `loadArgs`), so tests keep compiling against the concrete adapter.
   a terminal sends it, and a child is not killed when its parent dies — and uses
   `process.on`, so a second press exits explicitly instead of forcing a SIGKILL
   that orphans every loaded model.
-- **A kept entry on a `stop_server` runtime must own that runtime alone.** MTPLX
-  and custom serve one model per server, so starting a sibling entry means
+- **A kept entry on a `stop_server` runtime must own that runtime alone.** MTPLX,
+  mlx-serve and custom serve one model per server, so starting a sibling entry means
   `mtplx stop --port …` — the very thing the flag forbids. `checkKeptResidency`
   in `config/load.ts` rejects it at load time, checking the `runtimes:` key _and_
   the `host:port`, because two runtime keys aimed at one port are one server.
@@ -352,9 +352,12 @@ adds `loadArgs`), so tests keep compiling against the concrete adapter.
   `LmStudioAdapter.stop()` throws on purpose. The scheduler only calls
   `acquire`/`release`, never `stop`.
 - **A `stop_server` runtime is stopped even when attached, not spawned**, and
-  that is logged as "releasing foreign …".
+  that is logged as "releasing foreign …". The one exception is mlx-serve: it
+  has no stop command and killing by pid or name is not portable, so a foreign
+  server serving another model makes `acquire` throw `RUNTIME_START_FAILED`
+  (naming the port) and `release` throw `RUNTIME_STOP_FAILED`.
 - **A server the gateway spawned is stopped on shutdown, even for an
-  `unload_model` runtime.** The scheduler only frees memory, so mlx-serve,
+  `unload_model` runtime.** The scheduler only frees memory, so
   Ollama and oMLX would otherwise outlive `lrd serve`. `DockService.shutdown`
   walks the _configured_ runtimes, not the loaded set (the idle sweep may have
   emptied the slot), and calls `stop` where the adapter sets
@@ -373,7 +376,7 @@ adds `loadArgs`), so tests keep compiling against the concrete adapter.
   start must leave nothing resident, or the probe would "discover" the model it
   just loaded. LM Studio (`lms server start`) and oMLX (`omlx start`) are
   daemon-style; MTPLX (`serve --jit`), Ollama (`serve`) and mlx-serve
-  (`--serve`) are foreground, so they go through `ProcessExecutor.detach`
+  (headless `--serve`, no `--model`) are foreground, so they go through `ProcessExecutor.detach`
   (own process group, unreferenced) and `startServer` reports how to stop them
   in `note`. `lms server start` reads its port back, `omlx start` cannot — it
   takes none — so oMLX checks the endpoint it was given instead of trusting it.
