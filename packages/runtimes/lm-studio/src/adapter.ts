@@ -6,6 +6,7 @@ import type {
   Endpoint,
   HealthStatus,
   IdentityCheck,
+  LaunchStep,
   Logger,
   ModelInfo,
   OptionValidationContext,
@@ -323,6 +324,24 @@ export const createLmStudioAdapter = (options: LmStudioAdapterOptions = {}): LmS
     return [binary];
   };
 
+  const lmsStep = (runtime: RuntimeInstance, purpose: string, args: string[]): LaunchStep => ({
+    kind: 'command',
+    purpose,
+    command: binary,
+    args: [...binaryArgs, ...args],
+    env: runtimeEnv(runtime, {}),
+  });
+
+  const launchPlan = (runtime: RuntimeInstance): LaunchStep[] => [
+    lmsStep(runtime, 'start server (skipped if one is already running)', [
+      'server',
+      'start',
+      '--port',
+      String(port(runtime)),
+    ]),
+    lmsStep(runtime, 'load model', loadArgs(runtime)),
+  ];
+
   /** `lms load` argv, for tests and `doctor`. */
   const loadArgs = (runtime: RuntimeInstance): string[] => {
     return [
@@ -488,6 +507,7 @@ export const createLmStudioAdapter = (options: LmStudioAdapterOptions = {}): LmS
     startServer,
     declaredLimits,
     requiredExecutables,
+    launchPlan,
     loadArgs,
   };
 };

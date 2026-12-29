@@ -6,6 +6,7 @@ import type {
   Endpoint,
   HealthStatus,
   IdentityCheck,
+  LaunchStep,
   Logger,
   ManagedProcess,
   ModelInfo,
@@ -341,13 +342,19 @@ export const createMtplxAdapter = (options: MtplxAdapterOptions = {}): MtplxAdap
     await stop(runtime, options);
   };
 
+  /** The one spawn `start` performs; `launchPlan` previews it with no inherited env. */
+  const launchCommand = (runtime: RuntimeInstance, base: NodeJS.ProcessEnv = process.env) => ({
+    command: binary,
+    args: [...binaryArgs, ...serveArgs(runtime)],
+    env: runtimeEnv(runtime, base),
+  });
+
+  const launchPlan = (runtime: RuntimeInstance): LaunchStep[] => [
+    { kind: 'command', purpose: 'serve', ...launchCommand(runtime, {}) },
+  ];
+
   const start = async (runtime: RuntimeInstance, options: WaitOptions = {}): Promise<void> => {
-    const args = serveArgs(runtime);
-    const managed = executor.spawn({
-      command: binary,
-      args: [...binaryArgs, ...args],
-      env: runtimeEnv(runtime),
-    });
+    const managed = executor.spawn(launchCommand(runtime));
     spawned.set(runtime.id, managed);
 
     const timeoutMs = options.timeoutMs ?? startupTimeoutMs;
@@ -585,6 +592,7 @@ export const createMtplxAdapter = (options: MtplxAdapterOptions = {}): MtplxAdap
     declaredLimits,
     requiredExecutables,
     logs,
+    launchPlan,
     serveArgs,
   };
 };

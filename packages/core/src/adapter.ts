@@ -7,6 +7,7 @@ import type {
   ModelRelease,
   ProbeQuestion,
   ProbeResult,
+  LaunchStep,
   ProbeStartResult,
   ProbeStartTarget,
   ProbeTarget,
@@ -186,6 +187,21 @@ export interface RuntimeAdapter {
    * adapter knowledge, exactly like the flags they take.
    */
   requiredExecutables?(runtime: RuntimeInstance): string[];
+
+  /**
+   * Files or folders this entry needs on disk (a model directory), so `doctor`
+   * can report a missing one before a switch fails on it. Checked by `doctor`
+   * only, never at config load: the config must load on a machine without them.
+   */
+  requiredPaths?(runtime: RuntimeInstance): string[];
+
+  /**
+   * What starting this entry would run, without running it (`lrd command`).
+   *
+   * Build it from the same helper `start` spawns with, so the preview cannot
+   * drift. Pure: no spawn, no network.
+   */
+  launchPlan?(runtime: RuntimeInstance): LaunchStep[];
 
   /** Recent process output for `lrd logs`, where the adapter spawned anything. */
   logs?(runtime: RuntimeInstance): string[];
